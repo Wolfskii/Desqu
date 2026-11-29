@@ -329,8 +329,6 @@ const DRAGDROP_S_USEDEFAULTCURSORS: HRESULT = HRESULT(0x0004_0102);
 #[implement(IDropSource)]
 struct DropSource {
     released_on_desktop: std::sync::Arc<std::sync::Mutex<Option<(i32, i32)>>>,
-    /// Where the button went up when it was not over the desktop (Windows may report that as a cancel).
-    released_elsewhere: std::sync::Arc<std::sync::Mutex<Option<(i32, i32)>>>,
 }
 
 impl IDropSource_Impl for DropSource_Impl {
@@ -349,7 +347,6 @@ impl IDropSource_Impl for DropSource_Impl {
                 *self.released_on_desktop.lock().unwrap_or_else(|e| e.into_inner()) = Some((at.x, at.y));
                 DRAGDROP_S_CANCEL
             } else {
-                *self.released_elsewhere.lock().unwrap_or_else(|e| e.into_inner()) = Some((at.x, at.y));
                 DRAGDROP_S_DROP
             }
         } else {
@@ -363,16 +360,21 @@ impl IDropSource_Impl for DropSource_Impl {
 }
 
 
-use ::windows::Win32::System::Ole::{IDropTarget, RegisterDragDrop, RevokeDragDrop};
+use ::windows::Win32::Foundation::POINTL;
+use ::windows::Win32::System::Ole::{IDropTarget, IDropTarget_Impl, RegisterDragDrop, RevokeDragDrop};
+use ::windows::Win32::UI::Shell::IDropTargetHelper;
 use ::windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GetPropW};
 
 /// GPUI's own file-drop handler crashes on the data object of an in-process drag (it misreads the
-/// file list of a shortcut). Our drags never need it: items move between vials inside the app. So
-/// while a drag runs, this app's windows stop being drop targets and get their handler back after.
+/// file list of a shortcut). So while a drag runs, this app's windows swap their handler for
+/// [`VialTarget`], which shows the move cursor and only notes where the items were let go; the items
+/// move between vials inside the app afterwards. The real handlers come back when the drag ends.
 struct PausedTargets(Vec<(HWND, IDropTarget)>);
 
+type DropSpot = std::sync::Arc<std::sync::Mutex<Option<(i32, i32)>>>;
+
 impl PausedTargets {
-    unsafe fn pause() -> Self {
+    unsafe fn pause(on_vial: &DropSpot) -> Self {
         unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
             let list = &mut *(lparam.0 as *mut Vec<(HWND, IDropTarget)>);
             // OLE keeps the registered IDropTarget in this window property.
@@ -388,6 +390,9 @@ impl PausedTargets {
         let _ = EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(&mut found as *mut _ as isize));
         for (hwnd, _) in &found {
             let _ = RevokeDragDrop(*hwnd);
+            let helper = CoCreateInstance::<_, IDropTargetHelper>(&DRAG_DROP_HELPER, None, CLSCTX_INPROC_SERVER).ok();
+            let stand_in: IDropTarget = VialTarget { hwnd: *hwnd, helper, on_vial: on_vial.clone() }.into();
+            let _ = RegisterDragDrop(*hwnd, &stand_in);
         }
         Self(found)
     }
@@ -397,8 +402,64 @@ impl Drop for PausedTargets {
     fn drop(&mut self) {
         for (hwnd, target) in &self.0 {
             // SAFETY: the window still exists unless it was closed during the drag, in which case this fails harmlessly.
-            let _ = unsafe { RegisterDragDrop(*hwnd, target) };
+            unsafe {
+                let _ = RevokeDragDrop(*hwnd);
+                let _ = RegisterDragDrop(*hwnd, target);
+            }
         }
+    }
+}
+
+/// A vial window's drop target during one of our own drags: it takes the items as a move (so the
+/// cursor shows that, not "not allowed") and keeps the drag picture drawn while over the window.
+#[implement(IDropTarget)]
+struct VialTarget {
+    hwnd: HWND,
+    helper: Option<IDropTargetHelper>,
+    on_vial: DropSpot,
+}
+
+impl IDropTarget_Impl for VialTarget_Impl {
+    fn DragEnter(&self, data: ::windows::core::Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> ::windows::core::Result<()> {
+        // SAFETY: OLE passes a valid effect pointer and point; the helper is only told what OLE told us.
+        unsafe {
+            *effect = DROPEFFECT_MOVE;
+            if let (Some(helper), Some(data)) = (&self.helper, data.as_ref()) {
+                let _ = helper.DragEnter(self.hwnd, data, &POINT { x: pt.x, y: pt.y }, *effect);
+            }
+        }
+        Ok(())
+    }
+
+    fn DragOver(&self, _keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> ::windows::core::Result<()> {
+        // SAFETY: as in DragEnter.
+        unsafe {
+            *effect = DROPEFFECT_MOVE;
+            if let Some(helper) = &self.helper {
+                let _ = helper.DragOver(&POINT { x: pt.x, y: pt.y }, *effect);
+            }
+        }
+        Ok(())
+    }
+
+    fn DragLeave(&self) -> ::windows::core::Result<()> {
+        if let Some(helper) = &self.helper {
+            // SAFETY: plain helper call on the drag's thread.
+            let _ = unsafe { helper.DragLeave() };
+        }
+        Ok(())
+    }
+
+    fn Drop(&self, data: ::windows::core::Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> ::windows::core::Result<()> {
+        // SAFETY: as in DragEnter.
+        unsafe {
+            *effect = DROPEFFECT_MOVE;
+            if let (Some(helper), Some(data)) = (&self.helper, data.as_ref()) {
+                let _ = helper.Drop(data, &POINT { x: pt.x, y: pt.y }, *effect);
+            }
+        }
+        *self.on_vial.lock().unwrap_or_else(|e| e.into_inner()) = Some((pt.x, pt.y));
+        Ok(())
     }
 }
 
@@ -488,10 +549,10 @@ pub fn drag_items(paths: &[String]) -> Result<DragEnd, String> {
         }
 
         let released = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let elsewhere = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let source: IDropSource = DropSource { released_on_desktop: released.clone(), released_elsewhere: elsewhere.clone() }.into();
+        let source: IDropSource = DropSource { released_on_desktop: released.clone() }.into();
         let mut effect = DROPEFFECT(0);
-        let paused = PausedTargets::pause();
+        let on_vial = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let paused = PausedTargets::pause(&on_vial);
         let result = DoDragDrop(&data, &source, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &mut effect);
         drop(paused);
         let mut at = POINT::default();
@@ -505,11 +566,11 @@ pub fn drag_items(paths: &[String]) -> Result<DragEnd, String> {
         let on_desktop = released.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(at) = on_desktop {
             Ok(DragEnd::OnDesktop(at))
+        } else if let Some(at) = on_vial.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            // Let go over a vial window of this app: the caller moves the items into the vial there.
+            Ok(DragEnd::Dropped { at, accepted: false, moved: false })
         } else if result == DRAGDROP_S_DROP {
             Ok(DragEnd::Dropped { at: (at.x, at.y), accepted: effect.0 != 0, moved: effect.0 & DROPEFFECT_MOVE.0 != 0 })
-        } else if let Some(at) = elsewhere.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            // Released over something that takes no drop (another vial): not accepted, but we know where.
-            Ok(DragEnd::Dropped { at, accepted: false, moved: false })
         } else if result == DRAGDROP_S_CANCEL || result.is_ok() {
             Ok(DragEnd::Cancelled)
         } else {
