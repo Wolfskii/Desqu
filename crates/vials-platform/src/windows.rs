@@ -329,6 +329,8 @@ const DRAGDROP_S_USEDEFAULTCURSORS: HRESULT = HRESULT(0x0004_0102);
 #[implement(IDropSource)]
 struct DropSource {
     released_on_desktop: std::sync::Arc<std::sync::Mutex<Option<(i32, i32)>>>,
+    /// Where the button went up when it was not over the desktop (Windows may report that as a cancel).
+    released_elsewhere: std::sync::Arc<std::sync::Mutex<Option<(i32, i32)>>>,
 }
 
 impl IDropSource_Impl for DropSource_Impl {
@@ -347,6 +349,7 @@ impl IDropSource_Impl for DropSource_Impl {
                 *self.released_on_desktop.lock().unwrap_or_else(|e| e.into_inner()) = Some((at.x, at.y));
                 DRAGDROP_S_CANCEL
             } else {
+                *self.released_elsewhere.lock().unwrap_or_else(|e| e.into_inner()) = Some((at.x, at.y));
                 DRAGDROP_S_DROP
             }
         } else {
@@ -485,7 +488,8 @@ pub fn drag_items(paths: &[String]) -> Result<DragEnd, String> {
         }
 
         let released = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let source: IDropSource = DropSource { released_on_desktop: released.clone() }.into();
+        let elsewhere = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let source: IDropSource = DropSource { released_on_desktop: released.clone(), released_elsewhere: elsewhere.clone() }.into();
         let mut effect = DROPEFFECT(0);
         let paused = PausedTargets::pause();
         let result = DoDragDrop(&data, &source, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &mut effect);
@@ -503,6 +507,9 @@ pub fn drag_items(paths: &[String]) -> Result<DragEnd, String> {
             Ok(DragEnd::OnDesktop(at))
         } else if result == DRAGDROP_S_DROP {
             Ok(DragEnd::Dropped { at: (at.x, at.y), accepted: effect.0 != 0, moved: effect.0 & DROPEFFECT_MOVE.0 != 0 })
+        } else if let Some(at) = elsewhere.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            // Released over something that takes no drop (another vial): not accepted, but we know where.
+            Ok(DragEnd::Dropped { at, accepted: false, moved: false })
         } else if result == DRAGDROP_S_CANCEL || result.is_ok() {
             Ok(DragEnd::Cancelled)
         } else {
