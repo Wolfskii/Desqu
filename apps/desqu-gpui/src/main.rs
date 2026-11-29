@@ -93,9 +93,20 @@ fn main() {
         let (supervisor, settings) = (shell.supervisor.clone(), shell.settings.lock().unwrap_or_else(|e| e.into_inner()).clone());
         view::sync_autostart(&settings);
         std::thread::spawn(move || {
-            for kind in settings.to_start(autostarted) {
-                if let Err(e) = supervisor.start(kind) {
+            let wanted = settings.to_start(autostarted);
+            for kind in &wanted {
+                if let Err(e) = supervisor.start(*kind) {
                     eprintln!("{e}");
+                }
+            }
+            // At sign-in Windows may not be ready yet and a module can end right after it starts (seen with
+            // Workspaces, exit code 0): start it again a couple of times instead of leaving it stopped.
+            for _ in 0..3 {
+                std::thread::sleep(std::time::Duration::from_secs(8));
+                for kind in &wanted {
+                    if matches!(supervisor.status(*kind), supervisor::Status::Stopped) {
+                        let _ = supervisor.start(*kind);
+                    }
                 }
             }
         });

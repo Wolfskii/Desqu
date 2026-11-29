@@ -1136,7 +1136,7 @@ impl VialView {
                     cx.notify();
                 }
                 _ => {
-                    if let Some(typed) = k.key_char.as_ref().filter(|_| !k.modifiers.control && !k.modifiers.alt) {
+                    if let Some(typed) = crate::field::typed_text(k) {
                         if std::mem::take(&mut self.rename_fresh) {
                             text.clear();
                         }
@@ -1166,7 +1166,7 @@ impl VialView {
                     return;
                 }
                 _ => {
-                    if let Some(typed) = k.key_char.as_ref().filter(|_| !k.modifiers.control && !k.modifiers.alt) {
+                    if let Some(typed) = crate::field::typed_text(k) {
                         if text.chars().count() < 80 {
                             text.push_str(typed);
                             self.search_changed(cx);

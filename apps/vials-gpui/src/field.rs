@@ -72,13 +72,25 @@ impl TextField {
                     insert(&mut self.text, &mut self.cursor, &pasted.replace(['\r', '\n'], " "));
                 }
             }
-            _ => match k.key_char.as_ref().filter(|_| !k.modifiers.control && !k.modifiers.alt) {
+            _ => match typed_text(k) {
                 Some(typed) => insert(&mut self.text, &mut self.cursor, typed),
                 None => return,
             },
         }
         cx.notify();
     }
+}
+
+/// The text a key press types. gpui gives the space bar no `key_char`, so it is added here;
+/// AltGr letters (ą, ł, ö ...) arrive in `key_char` with the modifiers already cleared.
+pub fn typed_text(k: &gpui::Keystroke) -> Option<&str> {
+    if k.modifiers.control || k.modifiers.alt || k.modifiers.platform {
+        return None;
+    }
+    if k.key == "space" {
+        return Some(" ");
+    }
+    k.key_char.as_deref()
 }
 
 impl Render for TextField {
@@ -141,5 +153,24 @@ mod tests {
         assert_eq!(t, "c");
         delete(&mut t, 5);
         assert_eq!(t, "c", "nothing after the caret");
+    }
+}
+
+#[cfg(test)]
+mod typed_text_tests {
+    use super::typed_text;
+    use gpui::{Keystroke, Modifiers};
+
+    fn key(key: &str, key_char: Option<&str>, modifiers: Modifiers) -> Keystroke {
+        Keystroke { modifiers, key: key.into(), key_char: key_char.map(Into::into) }
+    }
+
+    #[test]
+    fn the_space_bar_types_a_space_and_letters_with_accents_come_through() {
+        assert_eq!(typed_text(&key("space", None, Modifiers::none())), Some(" "));
+        assert_eq!(typed_text(&key("o", Some("ö"), Modifiers::none())), Some("ö"));
+        assert_eq!(typed_text(&key("l", Some("ł"), Modifiers::none())), Some("ł"));
+        assert_eq!(typed_text(&key("space", None, Modifiers { control: true, ..Modifiers::none() })), None);
+        assert_eq!(typed_text(&key("enter", None, Modifiers::none())), None);
     }
 }

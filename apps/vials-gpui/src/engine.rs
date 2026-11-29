@@ -177,8 +177,30 @@ impl Engine {
                     .collect();
                 still.iter().fold(false, |c, id| cfg.assign(id, None) | c)
             }),
+            // Let go over another vial of this app (its window takes no drops while a drag runs): the items move there.
+            DragEnd::Dropped { at, moved: false, .. } => match self.vial_at(at) {
+                Some(target) if self.is_locked(&target) => false,
+                Some(target) => self.apply(|cfg| ids.iter().fold(false, |c, id| cfg.assign(id, Some(&target)) | c)),
+                None => false,
+            },
             _ => false,
         }
+    }
+
+    /// The vial window under a screen point (physical pixels), if any. The one listed last is on top.
+    pub fn vial_at(&self, at: (i32, i32)) -> Option<String> {
+        let cfg = self.config.lock().unwrap_or_else(|e| e.into_inner());
+        cfg.vials
+            .iter()
+            .filter(|v| !v.inbox && v.source.is_none() && v.tab_host.is_none())
+            .filter(|v| {
+                let Some(monitor) = layout::pick_monitor(v.monitor.as_deref(), &self.monitors) else { return false };
+                let mut r = layout::resolve(&v.rect, &monitor.bounds);
+                r.bottom = r.top + layout::window_height(r.height(), v.collapsed, monitor.scale);
+                at.0 >= r.left && at.0 < r.right && at.1 >= r.top && at.1 < r.bottom
+            })
+            .last()
+            .map(|v| v.id.clone())
     }
 
     /// Which vial holds `id` (the source of a drag).
