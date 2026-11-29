@@ -700,7 +700,7 @@ impl VialView {
             if self.shown_collapsed() {
                 r.bottom = r.top + self.placement.collapsed_height;
             }
-            win::place_at_bottom(hwnd, &r);
+            win::place_keeping_order(hwnd, &r);
         }
     }
 
@@ -1452,7 +1452,8 @@ impl VialView {
                     r.right += dx;
                     r.top += dy;
                     r.bottom += dy;
-                    win::place_at_bottom(hwnd, &r);
+                    // The vial being dragged goes over the others, and stays there.
+                    win::place_above_vials(hwnd, &r);
                 }
             }
             return;

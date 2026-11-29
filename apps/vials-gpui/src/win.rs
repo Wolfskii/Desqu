@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_P
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_BOTTOM, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+    GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_BOTTOM, HWND_TOP, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOZORDER, SWP_NOMOVE, SWP_NOSIZE, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW,
 };
 
@@ -64,6 +64,72 @@ pub fn make_vial_window(hwnd: HWND) {
             &pref as *const _ as *const std::ffi::c_void,
             std::mem::size_of_val(&pref) as u32,
         );
+    }
+}
+
+/// Where to put `hwnd` in the z-order so it is just above the other vials, and so below every other
+/// app's window: the window to insert it after (`None`: there is no other vial, the very bottom).
+/// Vials live at the bottom of the z-order; this keeps the one used last on top of them.
+fn above_other_vials(hwnd: HWND) -> Option<HWND> {
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindow, GetWindowThreadProcessId, IsWindowVisible, GW_HWNDLAST, GW_HWNDPREV, WS_EX_TOPMOST};
+    // SAFETY: read-only window queries; every handle comes from GetWindow.
+    unsafe {
+        let ours = GetCurrentProcessId();
+        let mut highest: Option<HWND> = None;
+        let mut at = GetWindow(hwnd, GW_HWNDLAST).ok();
+        while let Some(w) = at {
+            if IsWindowVisible(w).as_bool() && w != hwnd {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(w, Some(&mut pid));
+                let topmost = GetWindowLongPtrW(w, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0;
+                if pid == ours {
+                    if !topmost {
+                        highest = Some(w);
+                    }
+                } else {
+                    let mut class = [0u16; 32];
+                    let len = GetClassNameW(w, &mut class) as usize;
+                    let class = String::from_utf16_lossy(&class[..len]);
+                    // The desktop itself lies among the vials; any other visible window is an app above them.
+                    if class != "Progman" && class != "WorkerW" {
+                        break;
+                    }
+                }
+            }
+            at = GetWindow(w, GW_HWNDPREV).ok();
+        }
+        let highest = highest?;
+        Some(GetWindow(highest, GW_HWNDPREV).ok().unwrap_or(HWND_TOP))
+    }
+}
+
+/// Puts the window at a physical-pixel rectangle on top of the other vials (still below every app's
+/// window), without activating it: a vial being dragged, or the one used last.
+pub fn place_above_vials(hwnd: HWND, rect: &PixelRect) {
+    let after = above_other_vials(hwnd);
+    // SAFETY: our own window.
+    unsafe {
+        match after {
+            // Already right above the highest other vial.
+            Some(a) if a == hwnd => {
+                let _ = SetWindowPos(hwnd, None, rect.left, rect.top, rect.width(), rect.height(), SWP_NOACTIVATE | SWP_NOZORDER);
+            }
+            Some(a) => {
+                let _ = SetWindowPos(hwnd, Some(a), rect.left, rect.top, rect.width(), rect.height(), SWP_NOACTIVATE);
+            }
+            None => {
+                let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), rect.left, rect.top, rect.width(), rect.height(), SWP_NOACTIVATE);
+            }
+        }
+    }
+}
+
+/// Moves or sizes the window without changing where it is in the z-order.
+pub fn place_keeping_order(hwnd: HWND, rect: &PixelRect) {
+    // SAFETY: our own window.
+    unsafe {
+        let _ = SetWindowPos(hwnd, None, rect.left, rect.top, rect.width(), rect.height(), SWP_NOACTIVATE | SWP_NOZORDER);
     }
 }
 
@@ -146,13 +212,16 @@ pub fn take_keyboard(hwnd: HWND) {
     }
 }
 
-/// Back to a window that never takes focus, below everything else.
+/// Back to a window that never takes focus, below every app's window but on top of the other vials
+/// (it is the vial used last).
 pub fn release_keyboard(hwnd: HWND) {
     // SAFETY: our own window.
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE.0 as isize);
-        let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+    }
+    if let Some(rect) = window_rect(hwnd) {
+        place_above_vials(hwnd, &rect);
     }
 }
 

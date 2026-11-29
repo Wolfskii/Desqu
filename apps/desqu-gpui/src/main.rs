@@ -119,6 +119,11 @@ fn main() {
         let (event_tx, event_rx) = std::sync::mpsc::channel::<tray::Event>();
         let labels: Vec<&str> = menu.iter().map(String::as_str).collect();
         let tray = tray::start(&ID, &labels, event_tx.clone()).map_err(|e| eprintln!("no tray icon: {e}")).ok();
+        // Closing the window leaves Desqu running in the tray (its menu quits it). Without a tray icon
+        // there would be no way back, so then closing the window still ends it.
+        if tray.is_some() {
+            keep_alive(cx);
+        }
         // A first run (or a plain launch) shows the window; a sign-in launch stays in the tray.
         if !autostarted || action.as_deref() == Some("show") {
             view::open(cx, shell.clone());
@@ -187,4 +192,29 @@ fn main() {
     });
     // Quitting Desqu quits the modules it started: they put the desktop and the windows back first.
     shell_for_exit.supervisor.stop_all();
+}
+
+/// GPUI on Windows quits the app when its last window closes; a hidden window keeps Desqu running
+/// after its own window is closed.
+fn keep_alive(cx: &mut App) {
+    struct Keeper;
+    impl gpui::Render for Keeper {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            gpui::div()
+        }
+    }
+    let far = gpui::Bounds::new(gpui::point(gpui::px(-32000.), gpui::px(-32000.)), gpui::size(gpui::px(1.), gpui::px(1.)));
+    let options = gpui::WindowOptions {
+        show: false,
+        focus: false,
+        kind: gpui::WindowKind::PopUp,
+        titlebar: None,
+        is_movable: false,
+        is_resizable: false,
+        window_bounds: Some(gpui::WindowBounds::Windowed(far)),
+        ..Default::default()
+    };
+    if let Err(e) = cx.open_window(options, |_, cx| gpui::AppContext::new(cx, |_| Keeper)) {
+        eprintln!("no keep-alive window: {e}");
+    }
 }
