@@ -259,6 +259,8 @@ fn main() {
         None
     };
     let engine_for_exit = engine.clone();
+    // The desktop's icon size and label font, before the first vial is drawn.
+    view::refresh_desktop_look();
     Application::new().run(move |cx: &mut App| {
         // Without a tray (the read-only viewer) the app ends with its last window.
         if !live_mode {
@@ -268,6 +270,9 @@ fn main() {
                 }
             })
             .detach();
+        }
+        if live_mode {
+            keep_alive(cx);
         }
         let revision = cx.new(|_| Revision(0));
         let shell = Shell { monitors, engine: engine.clone(), revision: revision.clone(), theme: config.theme, tint: config.glass_tint };
@@ -297,6 +302,14 @@ fn main() {
             let _ = tx.send(());
         });
         let _ = engine.reconcile();
+        // The desktop's icon size (its View menu) and label font: vials follow them when they change.
+        let (look_tx, look_rx) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if view::refresh_desktop_look() && look_tx.send(()).is_err() {
+                return;
+            }
+        });
         let (engine_for_desktop, revision_for_desktop) = (engine.clone(), revision.clone());
         cx.spawn(async move |cx| {
             // Rules about age ("not changed for 30 days") start to apply as time passes, with no event to say so:
@@ -307,6 +320,11 @@ fn main() {
             let mut changed = false;
             while rx.try_recv().is_ok() {
                 changed = true;
+            }
+            if look_rx.try_recv().is_ok() {
+                while look_rx.try_recv().is_ok() {}
+                let revision = revision.clone();
+                let _ = cx.update(|cx| bump(&revision, cx));
             }
             idle += 1;
             if idle >= 2000 {
@@ -595,5 +613,31 @@ fn main() {
     if let Some(e) = engine_for_exit {
         e.restore();
         let _ = vials_platform::set_context_menu(None);
+    }
+}
+
+/// GPUI on Windows quits the app when its last window closes. Run under Desqu this app may have no
+/// window at all (or only one that comes and goes, like the desktop-name note), so a hidden window
+/// keeps it running until it is told to quit.
+fn keep_alive(cx: &mut App) {
+    struct Keeper;
+    impl gpui::Render for Keeper {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            gpui::div()
+        }
+    }
+    let far = gpui::Bounds::new(gpui::point(gpui::px(-32000.), gpui::px(-32000.)), gpui::size(gpui::px(1.), gpui::px(1.)));
+    let options = gpui::WindowOptions {
+        show: false,
+        focus: false,
+        kind: gpui::WindowKind::PopUp,
+        titlebar: None,
+        is_movable: false,
+        is_resizable: false,
+        window_bounds: Some(gpui::WindowBounds::Windowed(far)),
+        ..Default::default()
+    };
+    if let Err(e) = cx.open_window(options, |_, cx| gpui::AppContext::new(cx, |_| Keeper)) {
+        eprintln!("no keep-alive window: {e}");
     }
 }

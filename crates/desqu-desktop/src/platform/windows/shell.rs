@@ -24,8 +24,12 @@ use windows::Win32::UI::Shell::{
     FOLDERID_Desktop, FOLDERID_PublicDesktop, IFolderView2, IShellBrowser, IShellItem, IShellItemArray, IShellItemImageFactory,
     IShellWindows, SHCreateItemFromIDList, SHCreateItemFromParsingName, SHGetKnownFolderPath, ShellWindows,
     KF_FLAG_DEFAULT, SIGDN, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY, SIIGBF, SIIGBF_ICONONLY, SVGIO_ALLVIEW, SVGIO_SELECTION,
-    SWC_DESKTOP, SWFO_NEEDDISPATCH,
+    SWC_DESKTOP, SWFO_NEEDDISPATCH, FOLDERVIEWMODE, SHFILEINFOW, SHGetFileInfoW, SHGetImageList, SHGFI_ICON, SHGFI_OVERLAYINDEX,
+    SHGFI_SYSICONINDEX, SHIL_EXTRALARGE, SHIL_JUMBO, SIIGBF_THUMBNAILONLY,
 };
+use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, DI_NORMAL, HICON};
+use windows::Win32::Graphics::Gdi::{CreateDIBSection, SelectObject};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, GetParent, IsWindowVisible, SendMessageTimeoutW, SMTO_ABORTIFHUNG,
     SMTO_NORMAL,
@@ -305,18 +309,130 @@ pub(super) fn desktop_folders() -> Vec<PathBuf> {
     folders
 }
 
-/// The item's icon as a PNG (`size` x `size`).
+/// The item's icon as a PNG (`size` x `size`), with the overlay the desktop draws on it (the
+/// shortcut arrow, a sync status).
 pub(super) unsafe fn icon_png(id: &str, size: u32) -> DesktopResult<Vec<u8>> {
-    shell_image_png(id, size, SIIGBF_ICONONLY)
+    let (width, height, mut pixels) = shell_image(id, size, SIIGBF_ICONONLY)?;
+    if width == height {
+        if let Some(overlay) = overlay_pixels(id, width) {
+            over(&mut pixels, &overlay);
+        }
+    }
+    encode_png(width, height, &pixels)
 }
 
 /// What Explorer shows for the item at that size: a picture of the contents for images, videos,
-/// documents and the like, the icon for the rest. Not square for a picture that is not.
+/// documents and the like, the icon (with its overlay) for the rest. Not square for a picture that is not.
 pub(super) unsafe fn thumbnail_png(id: &str, size: u32) -> DesktopResult<Vec<u8>> {
-    shell_image_png(id, size, SIIGBF(0))
+    // Only a real picture of the contents: asking for "whatever Explorer shows" gives some items (web
+    // shortcuts) a copy of their icon with no transparency, drawn as a dark square.
+    match shell_image(id, size, SIIGBF_THUMBNAILONLY) {
+        Ok((width, height, pixels)) => encode_png(width, height, &pixels),
+        Err(_) => icon_png(id, size),
+    }
 }
 
-unsafe fn shell_image_png(id: &str, size: u32, flags: SIIGBF) -> DesktopResult<Vec<u8>> {
+/// The desktop's icon size in pixels at 100 % scale, as its View menu sets it (32 small, 48 medium,
+/// 96 large, or anything Ctrl+wheel chose).
+pub(super) unsafe fn desktop_icon_size() -> DesktopResult<u32> {
+    let view = desktop_view()?;
+    let mut mode = FOLDERVIEWMODE::default();
+    let mut size = 0i32;
+    view.GetViewModeAndIconSize(&mut mode, &mut size).map_err(|e| native("GetViewModeAndIconSize", e))?;
+    Ok(size.clamp(16, 256) as u32)
+}
+
+/// The overlay Explorer draws on the item (the shortcut arrow, a sync status) as straight RGBA
+/// pixels of `size` x `size`, or `None` when it has none.
+unsafe fn overlay_pixels(id: &str, size: u32) -> Option<Vec<u8>> {
+    let wide: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
+    let mut info = SHFILEINFOW::default();
+    let found = SHGetFileInfoW(
+        PCWSTR(wide.as_ptr()),
+        FILE_FLAGS_AND_ATTRIBUTES(0),
+        Some(&mut info),
+        std::mem::size_of::<SHFILEINFOW>() as u32,
+        SHGFI_ICON | SHGFI_OVERLAYINDEX | SHGFI_SYSICONINDEX,
+    );
+    if !info.hIcon.is_invalid() {
+        let _ = DestroyIcon(info.hIcon);
+    }
+    // The overlay's 1-based index is in the top byte.
+    let overlay = (info.iIcon >> 24) & 0xff;
+    if found == 0 || overlay == 0 {
+        return None;
+    }
+    let list_kind = if size <= 48 { SHIL_EXTRALARGE } else { SHIL_JUMBO };
+    let list: IImageList = SHGetImageList(list_kind as i32).ok()?;
+    let image = list.GetOverlayImage(overlay).ok()?;
+    let icon = list.GetIcon(image, ILD_TRANSPARENT.0).ok()?;
+    let pixels = icon_to_pixels(icon, size as i32);
+    let _ = DestroyIcon(icon);
+    pixels
+}
+
+/// Draws an icon into a transparent `size` x `size` bitmap and returns straight RGBA pixels.
+unsafe fn icon_to_pixels(icon: HICON, size: i32) -> Option<Vec<u8>> {
+    let header = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: size,
+            biHeight: -size,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let hdc = CreateCompatibleDC(None);
+    let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+    let Ok(bitmap) = CreateDIBSection(Some(hdc), &header, DIB_RGB_COLORS, &mut bits, None, 0) else {
+        let _ = DeleteDC(hdc);
+        return None;
+    };
+    let old = SelectObject(hdc, HGDIOBJ(bitmap.0));
+    let drawn = DrawIconEx(hdc, 0, 0, icon, size, size, 0, None, DI_NORMAL).is_ok();
+    let len = (size * size * 4) as usize;
+    let mut pixels = std::slice::from_raw_parts(bits as *const u8, len).to_vec();
+    SelectObject(hdc, old);
+    let _ = DeleteObject(HGDIOBJ(bitmap.0));
+    let _ = DeleteDC(hdc);
+    if !drawn {
+        return None;
+    }
+    // BGRA, premultiplied -> RGBA, straight.
+    for px in pixels.chunks_exact_mut(4) {
+        px.swap(0, 2);
+        let a = u32::from(px[3]);
+        if a > 0 && a < 255 {
+            for c in &mut px[..3] {
+                *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    Some(pixels)
+}
+
+/// Puts `top` over `base` (both straight RGBA of the same size).
+fn over(base: &mut [u8], top: &[u8]) {
+    for (b, t) in base.chunks_exact_mut(4).zip(top.chunks_exact(4)) {
+        let ta = f32::from(t[3]) / 255.0;
+        if ta <= 0.0 {
+            continue;
+        }
+        let ba = f32::from(b[3]) / 255.0;
+        let oa = ta + ba * (1.0 - ta);
+        for i in 0..3 {
+            let c = (f32::from(t[i]) * ta + f32::from(b[i]) * ba * (1.0 - ta)) / oa;
+            b[i] = c.round().clamp(0.0, 255.0) as u8;
+        }
+        b[3] = (oa * 255.0).round() as u8;
+    }
+}
+
+/// The item's picture from the shell as straight RGBA: width, height, pixels.
+unsafe fn shell_image(id: &str, size: u32, flags: SIIGBF) -> DesktopResult<(u32, u32, Vec<u8>)> {
     let wide: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
     let item: IShellItem =
         SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).map_err(|_| DesktopError::NotFound(id.to_string()))?;
@@ -361,7 +477,7 @@ unsafe fn shell_image_png(id: &str, size: u32, flags: SIIGBF) -> DesktopResult<V
             px[3] = 255;
         }
     }
-    encode_png(width as u32, height as u32, &pixels)
+    Ok((width as u32, height as u32, pixels))
 }
 
 fn encode_png(width: u32, height: u32, rgba: &[u8]) -> DesktopResult<Vec<u8>> {

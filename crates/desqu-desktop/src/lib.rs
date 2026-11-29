@@ -61,6 +61,16 @@ pub fn nudge_timing(item_id: &str, rounds: usize) -> DesktopResult<std::time::Du
     platform::nudge_timing(item_id, rounds)
 }
 
+/// The desktop's icon size in pixels at 100 % scale, as its View menu (or Ctrl+wheel) set it. Read live.
+pub fn desktop_icon_size() -> DesktopResult<u32> {
+    platform::desktop_icon_size()
+}
+
+/// The font of the desktop's icon labels: family and height in pixels at 100 % scale.
+pub fn icon_label_font() -> Option<(String, f32)> {
+    platform::icon_label_font()
+}
+
 /// Whether the desktop shows its icons right now ("Show desktop icons" in the desktop's View menu).
 pub fn icons_visible() -> DesktopResult<bool> {
     platform::icons_visible()

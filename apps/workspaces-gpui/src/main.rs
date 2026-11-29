@@ -83,6 +83,7 @@ fn main() {
     });
     let engine_for_exit = engine.clone();
     Application::new().run(move |cx: &mut App| {
+        keep_alive(cx);
         let (event_tx, event_rx) = std::sync::mpsc::channel::<tray::Event>();
         // `--no-tray-icon`: the Desqu shell shows the icon and tells this app what to do.
         let started = if std::env::args().any(|a| a == "--no-tray-icon") { tray::start_hidden(&ID, event_tx.clone()) } else { tray::start(&ID, &TRAY_MENU, event_tx.clone()) };
@@ -184,4 +185,30 @@ fn main() {
     });
     // The window and tray are gone: give the desktop its icons back before the process ends.
     engine_for_exit.stop();
+}
+
+/// GPUI on Windows quits the app when its last window closes. Run under Desqu this app may have no
+/// window at all (or only one that comes and goes, like the desktop-name note), so a hidden window
+/// keeps it running until it is told to quit.
+fn keep_alive(cx: &mut App) {
+    struct Keeper;
+    impl gpui::Render for Keeper {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            gpui::div()
+        }
+    }
+    let far = gpui::Bounds::new(gpui::point(gpui::px(-32000.), gpui::px(-32000.)), gpui::size(gpui::px(1.), gpui::px(1.)));
+    let options = gpui::WindowOptions {
+        show: false,
+        focus: false,
+        kind: gpui::WindowKind::PopUp,
+        titlebar: None,
+        is_movable: false,
+        is_resizable: false,
+        window_bounds: Some(gpui::WindowBounds::Windowed(far)),
+        ..Default::default()
+    };
+    if let Err(e) = cx.open_window(options, |_, cx| gpui::AppContext::new(cx, |_| Keeper)) {
+        eprintln!("no keep-alive window: {e}");
+    }
 }
