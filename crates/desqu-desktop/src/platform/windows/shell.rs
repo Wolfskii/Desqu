@@ -314,6 +314,15 @@ pub(super) fn desktop_folders() -> Vec<PathBuf> {
 pub(super) unsafe fn icon_png(id: &str, size: u32) -> DesktopResult<Vec<u8>> {
     let (width, height, mut pixels) = shell_image(id, size, SIIGBF_ICONONLY)?;
     if width == height {
+        // An icon with no big picture (a web shortcut's favicon) comes at big sizes as a thin frame
+        // with the small picture in a corner; the desktop fills the frame with it, scaled up.
+        if width > 48 && is_framed_small_icon(&pixels, width) {
+            if let Ok((small_w, small_h, small)) = shell_image(id, 48, SIIGBF_ICONONLY) {
+                if small_w == small_h {
+                    fill_frame(&mut pixels, width, &small, small_w);
+                }
+            }
+        }
         if let Some(overlay) = overlay_pixels(id, width) {
             over(&mut pixels, &overlay);
         }
@@ -362,13 +371,107 @@ unsafe fn overlay_pixels(id: &str, size: u32) -> Option<Vec<u8>> {
     if found == 0 || overlay == 0 {
         return None;
     }
-    let list_kind = if size <= 48 { SHIL_EXTRALARGE } else { SHIL_JUMBO };
-    let list: IImageList = SHGetImageList(list_kind as i32).ok()?;
-    let image = list.GetOverlayImage(overlay).ok()?;
-    let icon = list.GetIcon(image, ILD_TRANSPARENT.0).ok()?;
-    let pixels = icon_to_pixels(icon, size as i32);
-    let _ = DestroyIcon(icon);
-    pixels
+    let draw = |list_kind: u32, at: u32| -> Option<Vec<u8>> {
+        let list: IImageList = SHGetImageList(list_kind as i32).ok()?;
+        let image = list.GetOverlayImage(overlay).ok()?;
+        let icon = list.GetIcon(image, ILD_TRANSPARENT.0).ok()?;
+        let pixels = icon_to_pixels(icon, at as i32);
+        let _ = DestroyIcon(icon);
+        pixels
+    };
+    if size <= 48 {
+        return draw(SHIL_EXTRALARGE, size);
+    }
+    // On big icons the desktop keeps the arrow at about a quarter of the icon's width, in the
+    // bottom-left corner, instead of growing it with the icon.
+    let probe = draw(SHIL_EXTRALARGE, 48)?;
+    let drawn_width = opaque_width(&probe, 48).max(1);
+    let canvas = (size as f32 * 0.25 * 48.0 / drawn_width as f32).round().clamp(8.0, size as f32) as u32;
+    let small = draw(if canvas > 48 { SHIL_JUMBO } else { SHIL_EXTRALARGE }, canvas)?;
+    let mut out = vec![0u8; (size * size * 4) as usize];
+    for y in 0..canvas {
+        let from = (y * canvas * 4) as usize;
+        let to = (((size - canvas + y) * size) * 4) as usize;
+        out[to..to + (canvas * 4) as usize].copy_from_slice(&small[from..from + (canvas * 4) as usize]);
+    }
+    Some(out)
+}
+
+/// How many columns of a `size` x `size` RGBA picture have anything drawn in them (first to last).
+fn opaque_width(pixels: &[u8], size: u32) -> u32 {
+    let (mut first, mut last) = (u32::MAX, 0);
+    for y in 0..size {
+        for x in 0..size {
+            if pixels[((y * size + x) * 4 + 3) as usize] > 8 {
+                first = first.min(x);
+                last = last.max(x);
+            }
+        }
+    }
+    if first == u32::MAX { 0 } else { last - first + 1 }
+}
+
+/// The shell's frame for an icon too small for the size asked: a faint line along every edge, so
+/// all four corners are faintly drawn (a real icon leaves its corners empty or paints them fully).
+fn is_framed_small_icon(pixels: &[u8], size: u32) -> bool {
+    let alpha = |x: u32, y: u32| pixels[((y * size + x) * 4 + 3) as usize];
+    let last = size - 1;
+    [(0, 0), (last, 0), (0, last), (last, last)].iter().all(|&(x, y)| (1..=120).contains(&alpha(x, y)))
+}
+
+/// Keeps the frame of a `size` picture and fills its inside with `small` (`small_size` square)
+/// scaled up, as the desktop draws an icon that has no big picture.
+fn fill_frame(frame: &mut [u8], size: u32, small: &[u8], small_size: u32) {
+    // Clear what is inside the frame line (the small picture the shell put in a corner).
+    let line = 2;
+    for y in line..size - line {
+        for x in line..size - line {
+            let i = ((y * size + x) * 4) as usize;
+            frame[i..i + 4].copy_from_slice(&[0, 0, 0, 0]);
+        }
+    }
+    let margin = line + (size as f32 * 0.04).round() as u32;
+    let inner = size - 2 * margin;
+    let scaled = resize(small, small_size, inner);
+    let mut layer = vec![0u8; (size * size * 4) as usize];
+    for y in 0..inner {
+        let from = (y * inner * 4) as usize;
+        let to = (((margin + y) * size + margin) * 4) as usize;
+        layer[to..to + (inner * 4) as usize].copy_from_slice(&scaled[from..from + (inner * 4) as usize]);
+    }
+    over(frame, &layer);
+}
+
+/// Bilinear resize of a square straight-RGBA picture (blended with premultiplied alpha, so
+/// transparent pixels do not darken the edges).
+fn resize(pixels: &[u8], from: u32, to: u32) -> Vec<u8> {
+    let mut out = vec![0u8; (to * to * 4) as usize];
+    let scale = from as f32 / to as f32;
+    let at = |x: u32, y: u32| {
+        let i = ((y.min(from - 1) * from + x.min(from - 1)) * 4) as usize;
+        let a = f32::from(pixels[i + 3]) / 255.0;
+        [f32::from(pixels[i]) * a, f32::from(pixels[i + 1]) * a, f32::from(pixels[i + 2]) * a, a]
+    };
+    for y in 0..to {
+        for x in 0..to {
+            let sx = ((x as f32 + 0.5) * scale - 0.5).max(0.0);
+            let sy = ((y as f32 + 0.5) * scale - 0.5).max(0.0);
+            let (x0, y0) = (sx.floor() as u32, sy.floor() as u32);
+            let (fx, fy) = (sx - x0 as f32, sy - y0 as f32);
+            let (a, b, c, d) = (at(x0, y0), at(x0 + 1, y0), at(x0, y0 + 1), at(x0 + 1, y0 + 1));
+            let mut px = [0f32; 4];
+            for k in 0..4 {
+                px[k] = (a[k] * (1.0 - fx) + b[k] * fx) * (1.0 - fy) + (c[k] * (1.0 - fx) + d[k] * fx) * fy;
+            }
+            let i = ((y * to + x) * 4) as usize;
+            let alpha = px[3];
+            for k in 0..3 {
+                out[i + k] = if alpha > 0.0 { (px[k] / alpha).round().clamp(0.0, 255.0) as u8 } else { 0 };
+            }
+            out[i + 3] = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    out
 }
 
 /// Draws an icon into a transparent `size` x `size` bitmap and returns straight RGBA pixels.
@@ -499,6 +602,36 @@ fn encode_png(width: u32, height: u32, rgba: &[u8]) -> DesktopResult<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_framed_small_icon_is_told_from_a_real_one_and_its_frame_is_filled() {
+        let size = 8;
+        let mut framed = vec![0u8; (size * size * 4) as usize];
+        for y in 0..size {
+            for x in 0..size {
+                if x == 0 || y == 0 || x == size - 1 || y == size - 1 {
+                    framed[((y * size + x) * 4 + 3) as usize] = 40;
+                }
+            }
+        }
+        assert!(is_framed_small_icon(&framed, size));
+        let real = vec![0u8; (size * size * 4) as usize];
+        assert!(!is_framed_small_icon(&real, size), "empty corners: a real icon");
+        let opaque = vec![255u8; (size * size * 4) as usize];
+        assert!(!is_framed_small_icon(&opaque, size), "painted corners: a real icon");
+
+        let small = vec![255u8; 2 * 2 * 4];
+        fill_frame(&mut framed, size, &small, 2);
+        assert_eq!(framed[((4 * size + 4) * 4 + 3) as usize], 255, "the middle is the scaled-up picture");
+        assert_eq!(framed[3], 40, "the frame line stays");
+    }
+
+    #[test]
+    fn resizing_keeps_a_solid_colour_solid() {
+        let red: Vec<u8> = [255u8, 0, 0, 255].repeat(4);
+        let big = resize(&red, 2, 5);
+        assert!(big.chunks_exact(4).all(|p| p == [255, 0, 0, 255]));
+    }
 
     #[test]
     fn png_encoding_produces_a_valid_png() {
