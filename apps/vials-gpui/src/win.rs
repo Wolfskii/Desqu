@@ -20,9 +20,72 @@ pub fn hwnd(window: &gpui::Window) -> Option<HWND> {
     }
 }
 
-/// Every monitor in physical pixels, with its Windows name (`\.\DISPLAY2`) and DPI scale: what the
-/// saved vials refer to.
+/// Every monitor in physical pixels, with its Windows name (`\.\DISPLAY2`), its id and DPI scale: what
+/// the saved vials refer to.
 pub fn monitors() -> Vec<MonitorRef> {
+    let ids = monitor_ids();
+    let mut out = monitors_by_name();
+    for m in &mut out {
+        m.id = ids.get(&m.name).cloned().unwrap_or_default();
+    }
+    out
+}
+
+/// Windows' monitor names (`\\.\DISPLAY2`) to the device path of the screen showing each: the path names
+/// the screen and the port it is plugged into, so it does not change when Windows numbers the names anew.
+fn monitor_ids() -> std::collections::HashMap<String, String> {
+    use windows::Win32::Devices::Display::{
+        DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+        DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME,
+        DISPLAYCONFIG_TARGET_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
+    };
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    let text = |w: &[u16]| String::from_utf16_lossy(&w[..w.iter().position(|&c| c == 0).unwrap_or(w.len())]);
+    let mut out = std::collections::HashMap::new();
+    // SAFETY: buffers sized by GetDisplayConfigBufferSizes; every header is sized and typed for its struct.
+    unsafe {
+        // The setup can change between the size query and the query: then try again.
+        let mut paths = Vec::new();
+        for _ in 0..3 {
+            let (mut n_paths, mut n_modes) = (0u32, 0u32);
+            if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut n_paths, &mut n_modes) != ERROR_SUCCESS {
+                return out;
+            }
+            let mut p = vec![DISPLAYCONFIG_PATH_INFO::default(); n_paths as usize];
+            let mut m = vec![DISPLAYCONFIG_MODE_INFO::default(); n_modes as usize];
+            if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut n_paths, p.as_mut_ptr(), &mut n_modes, m.as_mut_ptr(), None) == ERROR_SUCCESS {
+                p.truncate(n_paths as usize);
+                paths = p;
+                break;
+            }
+        }
+        for path in &paths {
+            let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+            source.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            source.header.size = std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+            source.header.adapterId = path.sourceInfo.adapterId;
+            source.header.id = path.sourceInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut source.header) != 0 {
+                continue;
+            }
+            let mut target = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
+            target.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+            target.header.size = std::mem::size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32;
+            target.header.adapterId = path.targetInfo.adapterId;
+            target.header.id = path.targetInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut target.header) != 0 {
+                continue;
+            }
+            let id = text(&target.monitorDevicePath);
+            if !id.is_empty() {
+                out.entry(text(&source.viewGdiDeviceName)).or_insert(id);
+            }
+        }
+    }
+    out
+}
+
+fn monitors_by_name() -> Vec<MonitorRef> {
     unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
         // SAFETY: `data` is the `&mut Vec` passed below and outlives the enumeration.
         let out = unsafe { &mut *(data.0 as *mut Vec<MonitorRef>) };
@@ -37,6 +100,7 @@ pub fn monitors() -> Vec<MonitorRef> {
             let r = info.monitorInfo.rcMonitor;
             out.push(MonitorRef {
                 name: String::from_utf16_lossy(&info.szDevice[..n]),
+                id: String::new(),
                 bounds: PixelRect { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
                 primary: info.monitorInfo.dwFlags & 1 != 0,
                 scale: f64::from(dx) / 96.0,

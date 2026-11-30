@@ -30,15 +30,40 @@ pub struct Layout {
     pub places: Vec<Place>,
 }
 
-/// A text that says which screen setup this is: every monitor's name, size and place, in a fixed order. The
+/// A text that says which screen setup this is: every monitor's id, size and place, in a fixed order. The
 /// same monitors the same way give the same key; another resolution or arrangement gives another.
 pub fn setup_key(monitors: &[MonitorRef]) -> String {
     let mut parts: Vec<String> = monitors
         .iter()
-        .map(|m| format!("{}:{}x{}@{},{}", m.name, m.bounds.width(), m.bounds.height(), m.bounds.left, m.bounds.top))
+        .map(|m| format!("{}:{}x{}@{},{}", m.key(), m.bounds.width(), m.bounds.height(), m.bounds.left, m.bounds.top))
         .collect();
     parts.sort();
     parts.join("|")
+}
+
+/// Configs saved vials against Windows' monitor names (`\\.\DISPLAY2`), which Windows can hand out in another
+/// order after a restart. A name of a monitor that is there now becomes that monitor's id. Returns whether
+/// anything changed.
+pub fn adopt_monitor_ids(cfg: &mut VialsConfig, monitors: &[MonitorRef]) -> bool {
+    let id_of = |saved: &Option<String>| -> Option<String> {
+        let saved = saved.as_deref()?;
+        let m = monitors.iter().find(|m| m.name == saved && !m.id.is_empty())?;
+        Some(m.id.clone())
+    };
+    let mut changed = false;
+    for vial in &mut cfg.vials {
+        if let Some(id) = id_of(&vial.monitor) {
+            vial.monitor = Some(id);
+            changed = true;
+        }
+    }
+    for place in cfg.layouts.iter_mut().filter(|l| l.setup.is_empty()).flat_map(|l| l.places.iter_mut()) {
+        if let Some(id) = id_of(&place.monitor) {
+            place.monitor = Some(id);
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Where the vials are now.
@@ -146,7 +171,20 @@ mod tests {
     }
 
     fn monitor(name: &str, w: i32, left: i32) -> MonitorRef {
-        MonitorRef { name: name.into(), bounds: PixelRect { left, top: 0, right: left + w, bottom: 1080 }, primary: left == 0, scale: 1.0 }
+        MonitorRef { name: name.into(), id: String::new(), bounds: PixelRect { left, top: 0, right: left + w, bottom: 1080 }, primary: left == 0, scale: 1.0 }
+    }
+
+    #[test]
+    fn saved_monitor_names_become_ids() {
+        let mut c = cfg();
+        c.vials[1].monitor = Some("gone".into());
+        save_named(&mut c, "x");
+        let m = [MonitorRef { id: "wide".into(), ..monitor("M1", 1920, 0) }];
+        assert!(adopt_monitor_ids(&mut c, &m));
+        assert_eq!(c.vials[0].monitor.as_deref(), Some("wide"));
+        assert_eq!(c.vials[1].monitor.as_deref(), Some("gone"), "an unplugged monitor's name is left alone");
+        assert_eq!(named(&c)[0].places[0].monitor.as_deref(), Some("wide"));
+        assert!(!adopt_monitor_ids(&mut c, &m), "once is enough");
     }
 
     #[test]

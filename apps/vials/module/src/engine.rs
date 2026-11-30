@@ -525,6 +525,7 @@ fn monitor_refs<R: Runtime>(app: &AppHandle<R>) -> Vec<MonitorRef> {
             let size = m.size();
             MonitorRef {
                 name: m.name().cloned().unwrap_or_else(|| format!("monitor-{i}")),
+                id: String::new(),
                 bounds: PixelRect {
                     left: pos.x,
                     top: pos.y,

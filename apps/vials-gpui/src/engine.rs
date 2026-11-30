@@ -29,7 +29,13 @@ pub struct Engine {
 impl Engine {
     /// Opens the desktop layer (shared with Workspaces when that runs too) and hides the items of
     /// every vial.
-    pub fn start(path: &Path, config: VialsConfig, monitors: Vec<MonitorRef>) -> Result<Arc<Self>, String> {
+    pub fn start(path: &Path, mut config: VialsConfig, monitors: Vec<MonitorRef>) -> Result<Arc<Self>, String> {
+        // Vials saved against a monitor's name are tied to the monitor itself from now on.
+        if vials_core::layouts::adopt_monitor_ids(&mut config, &monitors) {
+            if let Err(e) = config.save(path) {
+                eprintln!("could not save the config: {e}");
+            }
+        }
         let journal = path.with_file_name("desktop-journal.json");
         let layer = desqu_desktop::open("vials", &journal).map_err(|e| match e {
             desqu_desktop::DesktopError::OwnedElsewhere => "the desktop is held by an older Desqu, Vials or Workspaces that does not share it: quit that one first".to_string(),
@@ -75,11 +81,11 @@ impl Engine {
             && (rect.y - vial.rect.y).abs() < 0.002
             && (rect.width - vial.rect.width).abs() < 0.002
             && (rect.height - vial.rect.height).abs() < 0.002;
-        if same && vial.monitor.as_deref() == Some(monitor.name.as_str()) {
+        if same && vial.monitor.as_deref() == Some(monitor.key()) {
             return;
         }
         vial.rect = rect;
-        vial.monitor = Some(monitor.name.clone());
+        vial.monitor = Some(monitor.key().to_string());
         if let Err(e) = cfg.save(&self.path) {
             eprintln!("could not save the config: {e}");
         }
@@ -321,7 +327,7 @@ impl Engine {
     pub fn create_vial(&self, rect: PixelRect) -> Option<String> {
         let monitor = layout::monitor_containing(&rect, &self.monitors)?;
         let normalized = layout::to_normalized(&rect, &monitor.bounds);
-        let name = monitor.name.clone();
+        let name = monitor.key().to_string();
         let mut id = None;
         self.apply(|cfg| {
             id = Some(cfg.add_vial(normalized, Some(name)));
@@ -336,7 +342,7 @@ impl Engine {
     pub fn create_portal(&self, rect: PixelRect, folder: &str) -> Option<String> {
         let monitor = layout::monitor_containing(&rect, &self.monitors)?;
         let normalized = layout::to_normalized(&rect, &monitor.bounds);
-        let name = monitor.name.clone();
+        let name = monitor.key().to_string();
         let mut id = None;
         self.apply(|cfg| {
             id = Some(cfg.add_portal(normalized, Some(name), folder));
