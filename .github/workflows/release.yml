@@ -134,6 +134,8 @@ jobs:
         with:
           name: dist-browser
           path: apps/browser-extension/.output/screenbound-companion-*.zip
+          # .output is a hidden folder, which upload-artifact skips unless told otherwise.
+          include-hidden-files: true
           if-no-files-found: error
 
   publish:
