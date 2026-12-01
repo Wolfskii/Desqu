@@ -1,8 +1,9 @@
-# Fails when any product's version differs from the shared version, or when a release tag does not
-# match it. The shared version is the one in apps/desqu/src-tauri/Cargo.toml.
+# Fails when any app's version differs from the shared version, or when a release tag does not match it.
+# The shared version is the one in apps/desqu-gpui/Cargo.toml. A browser-v<version> tag is checked against
+# the browser extension's own version instead.
 #   pwsh scripts/check-versions.ps1
-#   pwsh scripts/check-versions.ps1 -Tag desqu-v0.3.0
-#   pwsh scripts/check-versions.ps1 -Tag browser-v0.3.0
+#   pwsh scripts/check-versions.ps1 -Tag v0.9.0
+#   pwsh scripts/check-versions.ps1 -Tag browser-v0.3.1
 param(
     # Accepted for compatibility with release.yml; every product is always checked.
     [string]$App,
@@ -14,9 +15,10 @@ $ErrorActionPreference = 'Stop'
 
 $files = @()
 foreach ($app in Get-Products) { $files += @(Get-VersionFiles -App $app) }
-$files += @(Get-ExtensionVersionFiles)
 
 $truth = Get-FileVersion (Get-VersionFiles -App 'desqu' | Select-Object -First 1)
+$extension = Get-FileVersion (Get-ExtensionVersionFiles)
+Write-Host ("     {0,-48} {1} (its own version)" -f 'apps/browser-extension/package.json', $extension)
 $bad = @()
 foreach ($f in $files) {
     $v = Get-FileVersion $f
@@ -25,14 +27,17 @@ foreach ($f in $files) {
 }
 
 if ($Tag) {
-    if ($Tag -notmatch '^(?:(?:desqu|screenbound|vials|workspaces|browser)-)?v(?<version>.+)$') {
+    if ($Tag -notmatch '^(?<product>(?:desqu|screenbound|vials|workspaces|browser)-)?v(?<version>.+)$') {
         $bad += "tag:$Tag"
-        Write-Host "FAIL tag '$Tag' is not <product>-v<version>"
-    } elseif ($Matches['version'] -ne $truth) {
-        $bad += "tag:$Tag"
-        Write-Host "FAIL tag '$Tag' does not match the shared version $truth"
+        Write-Host "FAIL tag '$Tag' is not [<product>-]v<version>"
     } else {
-        Write-Host "ok   tag '$Tag' matches $truth"
+        $want = if ($Matches['product'] -eq 'browser-') { $extension } else { $truth }
+        if ($Matches['version'] -ne $want) {
+            $bad += "tag:$Tag"
+            Write-Host "FAIL tag '$Tag' does not match $want"
+        } else {
+            Write-Host "ok   tag '$Tag' matches $want"
+        }
     }
 }
 

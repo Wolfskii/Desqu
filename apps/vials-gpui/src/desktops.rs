@@ -1,19 +1,15 @@
 //! Vials on virtual desktops. When the Workspaces app runs, it can tie a vial to a virtual desktop
-//! (it keeps that in its own config, under `vial:<id>`); Vials reads that and puts the vial's window
-//! on that desktop, so the vial only shows there. Without Workspaces running nothing is moved.
-//!
-//! Windows lets a program move its own windows between virtual desktops (`IVirtualDesktopManager`,
-//! documented); no undocumented interface is used.
+//! (it keeps that in its own config, under `vial:<id>`); Vials reads that and hides the vial's window
+//! while another desktop is on screen. Vial windows are tool windows, which Windows shows on every
+//! virtual desktop, so moving them to a desktop would change nothing. Without Workspaces nothing hides.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
 use desqu_native_shell::{tray, Identity};
+#[cfg(test)]
 use windows::core::GUID;
-use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
-use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
 use workspaces_core::model::{desktop_label, vial_item, vial_of, WorkspacesConfig};
 
 /// How the Workspaces app names itself to Windows.
@@ -65,6 +61,7 @@ pub fn assign(vial_id: &str, target: &str) -> bool {
 }
 
 /// `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}` as a GUID.
+#[cfg(test)]
 pub fn parse_guid(text: &str) -> Option<GUID> {
     let hex: String = text.chars().filter(|c| !matches!(c, '{' | '}' | '-')).collect();
     (hex.len() == 32).then(|| u128::from_str_radix(&hex, 16).ok()).flatten().map(GUID::from_u128)
@@ -106,6 +103,11 @@ impl Follower {
         Self { path, seen: None, moved: HashMap::new() }
     }
 
+    /// The vials tied to a virtual desktop (vial id to desktop id), as last polled.
+    pub fn tied(&self) -> &HashMap<String, String> {
+        &self.moved
+    }
+
     /// `None` when nothing changed since the last call; else the moves to make for the given vials.
     pub fn poll(&mut self, vial_ids: &[String]) -> Option<Vec<(String, Move)>> {
         let modified = std::fs::metadata(&self.path).and_then(|m| m.modified()).ok();
@@ -139,26 +141,6 @@ pub fn plan(wanted: &HashMap<String, String>, moved: &mut HashMap<String, String
     }
     moved.retain(|id, _| vial_ids.contains(id));
     out
-}
-
-/// Windows' virtual desktop manager. Needs the COM apartment of the calling thread (GPUI's UI thread
-/// has one).
-pub struct Manager(IVirtualDesktopManager);
-
-impl Manager {
-    pub fn new() -> Result<Self, String> {
-        // SAFETY: plain COM creation on a thread with COM initialised.
-        unsafe { CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL) }
-            .map(Self)
-            .map_err(|e| format!("no virtual desktop manager: {e}"))
-    }
-
-    /// Moves one of this program's own windows to a virtual desktop.
-    pub fn move_to(&self, hwnd: HWND, desktop: &str) -> Result<(), String> {
-        let guid = parse_guid(desktop).ok_or_else(|| format!("'{desktop}' is not a virtual desktop id"))?;
-        // SAFETY: our own window.
-        unsafe { self.0.MoveWindowToDesktop(hwnd, &guid) }.map_err(|e| e.to_string())
-    }
 }
 
 #[cfg(test)]

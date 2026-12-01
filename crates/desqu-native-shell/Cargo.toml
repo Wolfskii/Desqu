@@ -6,9 +6,6 @@ authors = ["Desqu contributors"]
 edition = "2021"
 rust-version = "1.80"
 
-# Standalone: only the GPUI apps use it, so the Tauri workspace and its CI never build it.
-[workspace]
-
 [lib]
 name = "desqu_native_shell"
 

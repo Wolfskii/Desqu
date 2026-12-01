@@ -276,7 +276,11 @@ unsafe extern "system" fn foreground_proc(
     _: u32,
 ) {
     FOREGROUND.with(|f| {
-        if let Some(state) = f.borrow_mut().as_mut() {
+        // The COM call below waits with a message loop, which can deliver the next event into this very
+        // function before it returns: that one is skipped (the outer call is answering the same question),
+        // never a second borrow, which would panic where no panic may unwind.
+        let Ok(mut slot) = f.try_borrow_mut() else { return };
+        if let Some(state) = slot.as_mut() {
             // Only a change of desktop matters; every Alt+Tab fires this event.
             if let Some(now) = desktop_of(&state.mgr, hwnd) {
                 if state.last.as_ref() != Some(&now) {

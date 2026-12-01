@@ -12,8 +12,8 @@ The UI is the only thing that changes. Everything that is not UI stays Rust and 
 | Desktop layer (items, hide, icons) | `crates/desqu-desktop` | `icon_png()` needs no lock; shared between processes: the first program to open it hosts it and serves it on a pipe, the next ones use it through that, and take over (restoring the old host's journal, then hiding their items again) when the host ends |
 | Native Windows pieces (item menu, drag out, clipboard, mouse hook) | `crates/vials-platform` | moved out of the Tauri module, used by both |
 | Workspaces (core, native pieces) | `crates/workspaces-core`, `crates/workspaces-platform` | moved out of the Tauri module, used by both |
-| Tauri + Svelte Vials (current) | `apps/vials`, `apps/vials/module` | still shipping, now uses the shared crates |
-| GPUI Vials | `apps/vials-gpui` (own workspace, so Tauri CI never builds GPUI) | phase 1 |
+| Tauri + Svelte Vials | `apps/vials`, `apps/vials/module` | removed after the move |
+| GPUI Vials | `apps/vials-gpui` (its own cargo workspace) | shipping |
 
 ## Phases
 
@@ -35,25 +35,13 @@ The UI is the only thing that changes. Everything that is not UI stays Rust and 
 
 ## Where things stand
 
-Everything above is built and tested on this machine, but nothing has been run for days on a real desktop:
-the hand tests listed in the phases (dropping files on a vial, dragging out to Explorer, the box-drag
-gesture on the real mouse hook, a real fullscreen app in Screenbound, a real virtual desktop switch)
-are the remaining proof. The Tauri apps are untouched and still ship; the GPUI apps are installed under
-their own names ("... (GPUI)") so both can sit side by side.
+Done. The GPUI apps replaced the Tauri ones completely: `apps/desqu`, `apps/vials`, `apps/workspaces`, the
+Tauri app and Svelte UI of Screenbound, `packages/ui` and `crates/desqu-shell` were removed (they are in git
+history up to the 0.3.0 release). CI and the release workflow build only the GPUI apps. What the Tauri
+builds had and the GPUI ones do not: installing an update by itself (the GPUI apps link to the installer;
+see R-01 and P2-16 in [feature-update-plan.md](feature-update-plan.md)).
 
-Not ported: signed in-place
-updates (the update check only links to the download). Done since the first pass: Vials rules with several
-conditions ("+ and also"), Workspaces per-item assignment (click an item, pick its desktop), Screenbound's
-Groups / Rules (fullscreen and borderless) / Browser / Diagnostics window (`manage.rs`), the one-time copy of the pre-rebrand settings, and the browser bridge (the pipe the extension
-talks to is served while integration is on; the native host ships in the Screenbound and Desqu installers,
-and uninstalling removes the browser entries only if they point at that install, because the Tauri
-Screenbound registers the same entries). `scripts/write-gpui-update-feed.ps1 -App <app> -Tag <tag>` writes
-the update manifest for a GPUI installer; publishing it (and the installers) is a release step not done here.
-
-Commands: `pwsh scripts/package-gpui-app.ps1 -App vials|workspaces|screenbound|desqu` builds an installer;
-`spikes/gpui-vials/*.ps1` are the end-to-end checks (they use temp configs and refuse to run over a real install).
-
-Do not delete the Tauri Vials before phase 5 is at parity. Both can run from the same crates.
+The tables above are the history of the move.
 
 ## Known risks
 

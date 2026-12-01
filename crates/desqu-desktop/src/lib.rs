@@ -4,7 +4,7 @@
 //! off-screen (and restoring them), journaling every change so a crash never loses an item's
 //! position, or, where Windows no longer allows that, by switching the desktop's own icon layer off
 //! so that an owner draws the icons itself ("surface" mode). See
-//! `apps/vials/docs/desktop-research.md` for the measurements behind both.
+//! `docs/desktop-research.md` for the measurements behind both.
 //!
 //! One layer exists per process, shared by every module through [`open`]; a named lock keeps two
 //! *processes* (for example a standalone Vials and Desqu) from rearranging the desktop at once.
@@ -59,6 +59,16 @@ pub fn recover_from(journal_path: &Path) -> DesktopResult<usize> {
 #[doc(hidden)]
 pub fn nudge_timing(item_id: &str, rounds: usize) -> DesktopResult<std::time::Duration> {
     platform::nudge_timing(item_id, rounds)
+}
+
+/// The desktop's icon size in pixels at 100 % scale, as its View menu (or Ctrl+wheel) set it. Read live.
+pub fn desktop_icon_size() -> DesktopResult<u32> {
+    platform::desktop_icon_size()
+}
+
+/// The font of the desktop's icon labels: family and height in pixels at 100 % scale.
+pub fn icon_label_font() -> Option<(String, f32)> {
+    platform::icon_label_font()
 }
 
 /// Whether the desktop shows its icons right now ("Show desktop icons" in the desktop's View menu).

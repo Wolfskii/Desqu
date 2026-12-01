@@ -1,17 +1,11 @@
 [workspace]
 resolver = "2"
 members = [
-    "apps/desqu/src-tauri",
     "apps/screenbound/module",
     "apps/screenbound/browser-host",
-    "apps/screenbound/src-tauri",
-    "apps/vials/module",
-    "apps/vials/src-tauri",
-    "apps/workspaces/module",
-    "apps/workspaces/src-tauri",
     "crates/desqu-desktop",
     "crates/desqu-ipc",
-    "crates/desqu-shell",
+    "crates/desqu-native-shell",
     "crates/vials-core",
     "crates/vials-platform",
     "crates/workspaces-core",

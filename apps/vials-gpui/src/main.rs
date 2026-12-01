@@ -177,34 +177,6 @@ fn window_rects(cx: &mut App, windows: &Windows) -> Vec<vials_core::model::Pixel
     handles.into_iter().filter_map(|h| h.update(cx, |_, window, _| win::hwnd(window).and_then(win::window_rect)).ok().flatten()).collect()
 }
 
-fn apply_moves(cx: &mut App, windows: &Windows, moves: Vec<(String, desktops::Move)>) {
-    if moves.is_empty() {
-        return;
-    }
-    let manager = match desktops::Manager::new() {
-        Ok(m) => m,
-        Err(e) => {
-            eprintln!("{e}");
-            return;
-        }
-    };
-    for (id, mv) in moves {
-        let Some(handle) = windows.borrow().get(&id).copied() else { continue };
-        let target = match mv {
-            desktops::Move::To(desktop) => Some(desktop),
-            desktops::Move::ToCurrent => workspaces_platform::current_desktop(),
-        };
-        let Some(target) = target else { continue };
-        let _ = handle.update(cx, |_, window, _| {
-            if let Some(hwnd) = win::hwnd(window) {
-                if let Err(e) = manager.move_to(hwnd, &target) {
-                    eprintln!("could not move vial {id} to desktop {target}: {e}");
-                }
-            }
-        });
-    }
-}
-
 fn main() {
     desqu_native_shell::stdio::protect();
     desqu_native_shell::power::stay_responsive();
@@ -259,6 +231,8 @@ fn main() {
         None
     };
     let engine_for_exit = engine.clone();
+    // The desktop's icon size and label font, before the first vial is drawn.
+    view::refresh_desktop_look();
     Application::new().run(move |cx: &mut App| {
         // Without a tray (the read-only viewer) the app ends with its last window.
         if !live_mode {
@@ -268,6 +242,9 @@ fn main() {
                 }
             })
             .detach();
+        }
+        if live_mode {
+            keep_alive(cx);
         }
         let revision = cx.new(|_| Revision(0));
         let shell = Shell { monitors, engine: engine.clone(), revision: revision.clone(), theme: config.theme, tint: config.glass_tint };
@@ -297,6 +274,14 @@ fn main() {
             let _ = tx.send(());
         });
         let _ = engine.reconcile();
+        // The desktop's icon size (its View menu) and label font: vials follow them when they change.
+        let (look_tx, look_rx) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if view::refresh_desktop_look() && look_tx.send(()).is_err() {
+                return;
+            }
+        });
         let (engine_for_desktop, revision_for_desktop) = (engine.clone(), revision.clone());
         cx.spawn(async move |cx| {
             // Rules about age ("not changed for 30 days") start to apply as time passes, with no event to say so:
@@ -307,6 +292,11 @@ fn main() {
             let mut changed = false;
             while rx.try_recv().is_ok() {
                 changed = true;
+            }
+            if look_rx.try_recv().is_ok() {
+                while look_rx.try_recv().is_ok() {}
+                let revision = revision.clone();
+                let _ = cx.update(|cx| bump(&revision, cx));
             }
             idle += 1;
             if idle >= 2000 {
@@ -388,6 +378,8 @@ fn main() {
             let _keep = (&tray, &mouse);
             // Workspaces can tie a vial to a virtual desktop: look at its config about once a second.
             let mut follower = desktops::Follower::new(desktops::workspaces_config_path());
+            // Vials this loop hid because they are tied to another virtual desktop.
+            let mut desk_hidden: std::collections::HashSet<String> = std::collections::HashSet::new();
             let mut tick = 0u32;
             let mut windows_light = vials_platform::apps_use_light_theme();
             // The peek hotkey follows the setting; pressing it brings the vials above the windows.
@@ -452,9 +444,41 @@ fn main() {
                 }
                 if tick.is_multiple_of(10) {
                     let ids: Vec<String> = windows.borrow().keys().cloned().collect();
-                    if let Some(moves) = follower.poll(&ids) {
-                        let windows = windows.clone();
-                        let _ = cx.update(|cx| apply_moves(cx, &windows, moves));
+                    // Only which vial belongs to which desktop is used: the windows hide themselves below.
+                    // (Moving a tool window to another virtual desktop does nothing visible, and the call
+                    // goes to Explorer, which must never be waited on from this thread.)
+                    let _ = follower.poll(&ids);
+                }
+                // Vial windows are tool windows, and Windows shows those on every virtual desktop
+                // whatever desktop they were moved to: a vial tied to a desktop hides itself on the others.
+                if tick.is_multiple_of(2) && !quick_hidden.get() {
+                    // Asked off this thread: it may fall back to asking Explorer, which can be busy in a drag
+                    // that is waiting for this very thread.
+                    let current = if follower.tied().is_empty() {
+                        None
+                    } else {
+                        cx.background_executor().spawn(async { workspaces_platform::current_desktop() }).await
+                    };
+                    let handles: Vec<(String, AnyWindowHandle)> = windows.borrow().iter().map(|(id, h)| (id.clone(), *h)).collect();
+                    desk_hidden.retain(|id| handles.iter().any(|(h, _)| h == id));
+                    for (id, handle) in handles {
+                        let show = match (follower.tied().get(&id), &current) {
+                            (Some(tied), Some(current)) => tied == current,
+                            _ => true,
+                        };
+                        if show != desk_hidden.contains(&id) {
+                            continue;
+                        }
+                        if show {
+                            desk_hidden.remove(&id);
+                        } else {
+                            desk_hidden.insert(id.clone());
+                        }
+                        let _ = handle.update(cx, |_, window, _| {
+                            if let Some(hwnd) = win::hwnd(window) {
+                                win::set_visible(hwnd, show);
+                            }
+                        });
                     }
                 }
                 tick = tick.wrapping_add(1);
@@ -511,6 +535,8 @@ fn main() {
                 while quick_rx.try_recv().is_ok() {
                     let hide = !quick_hidden.get();
                     quick_hidden.set(hide);
+                    // Showing them all again: the desktop check above hides the ones of other desktops again.
+                    desk_hidden.clear();
                     let handles: Vec<AnyWindowHandle> = windows.borrow().values().copied().collect();
                     for handle in handles {
                         let _ = handle.update(cx, |_, window, _| {
@@ -542,22 +568,37 @@ fn main() {
                             if !engine.config().create_on_drag {
                                 continue;
                             }
-                            let (engine, revision, press) = (engine.clone(), revision.clone(), press.clone());
+                            let (engine, revision, press, windows) = (engine.clone(), revision.clone(), press.clone(), windows.clone());
                             cx.spawn(async move |cx| {
                                 cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
-                                // A drag that started on an icon (into a vial, say) is no box.
+                                // A drag that started on an icon (into a vial, say) is no box. Only a press known to
+                                // be on empty desktop goes on: when Explorer did not say in time it is probably busy
+                                // with a drag of icons, and is left alone.
+                                let mut on_empty_desktop = false;
                                 for _ in 0..20 {
                                     let seen = *press.lock().unwrap_or_else(|e| e.into_inner());
                                     match seen {
-                                        Some((at, Some(true))) if at == down => return,
+                                        Some((at, Some(false))) if at == down => {
+                                            on_empty_desktop = true;
+                                            break;
+                                        }
                                         Some((at, None)) if at == down => {
                                             cx.background_executor().timer(std::time::Duration::from_millis(25)).await;
                                         }
                                         _ => break,
                                     }
                                 }
+                                if !on_empty_desktop {
+                                    return;
+                                }
+                                // Let go over a vial: that was a drop into it, not a box.
+                                let over_vial = cx.update(|cx| gesture::point_in_any(&window_rects(cx, &windows), up)).unwrap_or(true);
+                                if over_vial {
+                                    return;
+                                }
                                 // A box over icons selects them: with the setting on, offer a vial that takes them.
-                                let picked = desqu_desktop::selected_items().unwrap_or_default();
+                                // Asked off this thread: Explorer must never be waited on from the UI thread.
+                                let picked = cx.background_executor().spawn(async { desqu_desktop::selected_items().unwrap_or_default() }).await;
                                 if !picked.is_empty() && !engine.config().offer_for_selection {
                                     return;
                                 }
@@ -595,5 +636,31 @@ fn main() {
     if let Some(e) = engine_for_exit {
         e.restore();
         let _ = vials_platform::set_context_menu(None);
+    }
+}
+
+/// GPUI on Windows quits the app when its last window closes. Run under Desqu this app may have no
+/// window at all (or only one that comes and goes, like the desktop-name note), so a hidden window
+/// keeps it running until it is told to quit.
+fn keep_alive(cx: &mut App) {
+    struct Keeper;
+    impl gpui::Render for Keeper {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            gpui::div()
+        }
+    }
+    let far = gpui::Bounds::new(gpui::point(gpui::px(-32000.), gpui::px(-32000.)), gpui::size(gpui::px(1.), gpui::px(1.)));
+    let options = gpui::WindowOptions {
+        show: false,
+        focus: false,
+        kind: gpui::WindowKind::PopUp,
+        titlebar: None,
+        is_movable: false,
+        is_resizable: false,
+        window_bounds: Some(gpui::WindowBounds::Windowed(far)),
+        ..Default::default()
+    };
+    if let Err(e) = cx.open_window(options, |_, cx| gpui::AppContext::new(cx, |_| Keeper)) {
+        eprintln!("no keep-alive window: {e}");
     }
 }

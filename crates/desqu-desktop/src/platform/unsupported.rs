@@ -53,3 +53,11 @@ pub(crate) fn item_at(_screen: crate::model::Point) -> DesktopResult<Option<Stri
 pub(crate) fn desktop_folders() -> Vec<std::path::PathBuf> {
     Vec::new()
 }
+
+pub(crate) fn desktop_icon_size() -> DesktopResult<u32> {
+    icons_visible().map(|_| 48)
+}
+
+pub(crate) fn icon_label_font() -> Option<(String, f32)> {
+    None
+}

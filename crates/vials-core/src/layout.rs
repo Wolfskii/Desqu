@@ -5,11 +5,23 @@ use super::model::{NormalizedRect, PixelRect};
 /// A monitor as the placement code sees it (physical pixels).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MonitorRef {
+    /// Windows' name for it (`\\.\DISPLAY2`). Windows may give the names out in another order after a
+    /// restart, so this is not what a vial is saved against when there is an `id`.
     pub name: String,
+    /// The monitor itself (its device path, which names the screen and the port it is on): stays the
+    /// same across restarts. Empty when Windows did not say.
+    pub id: String,
     pub bounds: PixelRect,
     pub primary: bool,
     /// DPI scale (1.0 = 100 %), for sizes defined in device-independent pixels.
     pub scale: f64,
+}
+
+impl MonitorRef {
+    /// What a vial on this monitor is saved against: its `id`, else its name.
+    pub fn key(&self) -> &str {
+        if self.id.is_empty() { &self.name } else { &self.id }
+    }
 }
 
 /// Height of a collapsed vial: just its header, in device-independent pixels.
@@ -24,10 +36,11 @@ pub fn window_height(rect_height: i32, collapsed: bool, scale: f64) -> i32 {
     }
 }
 
-/// The monitor a vial lives on: the one it names, else the primary, else the first.
+/// The monitor a vial lives on: the one it names (by id, or by name as older configs saved it), else the
+/// primary, else the first.
 pub fn pick_monitor<'a>(wanted: Option<&str>, monitors: &'a [MonitorRef]) -> Option<&'a MonitorRef> {
     wanted
-        .and_then(|name| monitors.iter().find(|m| m.name == name))
+        .and_then(|key| monitors.iter().find(|m| !m.id.is_empty() && m.id == key).or_else(|| monitors.iter().find(|m| m.name == key)))
         .or_else(|| monitors.iter().find(|m| m.primary))
         .or_else(|| monitors.first())
 }
@@ -77,8 +90,8 @@ mod tests {
 
     fn monitors() -> Vec<MonitorRef> {
         vec![
-            MonitorRef { name: "left".into(), bounds: rect(-1920, 0, 0, 1080), primary: false, scale: 1.0 },
-            MonitorRef { name: "main".into(), bounds: rect(0, 0, 2560, 1440), primary: true, scale: 1.5 },
+            MonitorRef { name: "left".into(), id: String::new(), bounds: rect(-1920, 0, 0, 1080), primary: false, scale: 1.0 },
+            MonitorRef { name: "main".into(), id: String::new(), bounds: rect(0, 0, 2560, 1440), primary: true, scale: 1.5 },
         ]
     }
 
@@ -91,6 +104,19 @@ mod tests {
         let no_primary = vec![MonitorRef { primary: false, ..m[0].clone() }];
         assert_eq!(pick_monitor(None, &no_primary).unwrap().name, "left");
         assert!(pick_monitor(None, &[]).is_none());
+    }
+
+    #[test]
+    fn a_monitor_is_found_by_its_id_even_when_windows_swapped_the_names() {
+        // After a restart the wide screen is called DISPLAY1 and the small one DISPLAY2, the other way round.
+        let m = vec![
+            MonitorRef { name: r"\\.\DISPLAY1".into(), id: "wide".into(), bounds: rect(0, 0, 5120, 1440), primary: true, scale: 1.0 },
+            MonitorRef { name: r"\\.\DISPLAY2".into(), id: "small".into(), bounds: rect(1491, 1440, 3411, 2160), primary: false, scale: 1.0 },
+        ];
+        assert_eq!(pick_monitor(Some("wide"), &m).unwrap().name, r"\\.\DISPLAY1");
+        assert_eq!(pick_monitor(Some(r"\\.\DISPLAY2"), &m).unwrap().id, "small", "an older config's name still works");
+        assert_eq!(m[0].key(), "wide");
+        assert_eq!(MonitorRef { id: String::new(), ..m[1].clone() }.key(), r"\\.\DISPLAY2");
     }
 
     #[test]

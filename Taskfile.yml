@@ -35,10 +35,10 @@ tasks:
       - task: gpui:test
 
   crates:
-    desc: Unit tests and clippy for the shared crates (desqu-shell, desqu-desktop, desqu-ipc)
+    desc: Unit tests and clippy for the shared crates (desqu-native-shell, desqu-desktop, desqu-ipc)
     cmds:
-      - cargo test -p desqu-shell -p desqu-desktop -p desqu-ipc
-      - cargo clippy -p desqu-shell -p desqu-desktop -p desqu-ipc --all-targets -- -D warnings
+      - cargo test -p desqu-native-shell -p desqu-desktop -p desqu-ipc
+      - cargo clippy -p desqu-native-shell -p desqu-desktop -p desqu-ipc --all-targets -- -D warnings
 
   probe:
     desc: Real-desktop tests (touch only temporary files and windows they create themselves)

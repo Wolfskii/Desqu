@@ -1,37 +1,36 @@
 # AGENTS.md — repo-wide engineering rules
 
-Read [DESQU-PLAN.md](DESQU-PLAN.md) first: it is the source of truth for the transformation and its
-progress log. Then read the AGENTS.md of the app you are changing:
+Read [docs/feature-update-plan.md](docs/feature-update-plan.md) first: it is the work list and its status.
+Then read what belongs to the app you are changing:
 
-- [apps/screenbound/AGENTS.md](apps/screenbound/AGENTS.md) — Screenbound
-- [apps/workspaces/AGENTS.md](apps/workspaces/AGENTS.md) — Workspaces
-- [apps/vials/AGENTS.md](apps/vials/AGENTS.md) — Vials
-- [apps/desqu/README.md](apps/desqu/README.md) — Desqu (the collection app; architecture in [docs/architecture.md](docs/architecture.md))
+- [apps/desqu-gpui/README.md](apps/desqu-gpui/README.md) — Desqu (the shell; architecture in [docs/architecture.md](docs/architecture.md))
+- [apps/vials-gpui/README.md](apps/vials-gpui/README.md) — Vials
+- [apps/workspaces-gpui/README.md](apps/workspaces-gpui/README.md) — Workspaces
+- [apps/screenbound/AGENTS.md](apps/screenbound/AGENTS.md) — Screenbound (engine in `apps/screenbound/module`, app in `apps/screenbound-gpui`)
 
 ## Dependency rules
 
-- `apps/<x>/src-tauri` may depend on `apps/<x>/module` and `crates/*`.
-- `apps/<x>` (npm) may depend on `apps/<x>/ui` and `packages/*`.
-- `apps/desqu` may depend on every module crate and every module UI package.
-- Nothing may depend on `apps/desqu`.
-- Module crates never depend on other module crates; shared desktop code lives in `crates/desqu-desktop`.
-- Enforced by `scripts/check-standalone-deps.ps1` once it exists (DESQU-PLAN.md P5).
+- `apps/<x>-gpui` may depend on `crates/*` and, for Screenbound, `apps/screenbound/module`.
+- `apps/desqu-gpui` may depend on every app's pure crates (it reads their settings); the apps never depend on Desqu.
+- Shared desktop code lives in `crates/desqu-desktop`; what every app shares with Windows (one running copy,
+  tray, autostart, update check) in `crates/desqu-native-shell`.
+- Each `apps/<x>-gpui` is its own cargo workspace, so GPUI's dependency tree stays out of the shared crates'
+  workspace at the root.
 
 ## Layering
 
-UI (Svelte) → Tauri commands / plugin → engine (single-threaded state machine) → core (pure logic)
-and platform (native code).
+GPUI view → engine (owns the state) → core (pure logic, unit-tested) and platform (native code).
 
-- Platform-specific code lives only under `platform/<os>/`. No `cfg(windows)` in core or engine.
+- Platform-specific code lives only in the platform crates or `platform/<os>/`. No `cfg(windows)` in core.
 - Core never calls native APIs; anything decidable from data belongs in core, with unit tests.
-- The engine owns its state; the UI talks to it only through the command layer.
+- Never wait on Explorer (COM calls into the shell) from a GPUI thread that a drag may be waiting on.
 
 ## Conventions
 
-- Rust: `cargo clippy` clean, serde `camelCase` for anything crossing to the UI.
-- TypeScript types mirror the Rust serde types; update both together.
+- Rust: `cargo clippy` clean, serde `camelCase` for anything written to a settings file.
+- The browser extension's TypeScript types mirror the bridge's Rust serde types; update both together.
 - Keep comments short; explain *why*, not *what*.
 - Windows only for now (decision D3): keep platform traits and `unsupported` stubs, and never claim
   macOS or Linux support in docs or UI.
-- Commit per completed plan step, using conventional messages (`feat:`, `fix:`, `docs:`,
-  `refactor:`, `build:`, `chore:`). Agents may commit but never push; the owner pushes.
+- Conventional commit messages (`feat:`, `fix:`, `docs:`, `refactor:`, `build:`, `chore:`). Agents may
+  commit but never push; the owner pushes.

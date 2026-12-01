@@ -119,9 +119,9 @@ pub const PANEL_COLORS: [(&str, &str); 6] = [
 ];
 
 impl Vial {
-    /// The icon size to draw: the chosen one, else 32.
-    pub fn icon_px(&self) -> u8 {
-        self.icon_size.filter(|s| ICON_SIZES.contains(s)).unwrap_or(32)
+    /// The icon size to draw: the one chosen for this vial, else the desktop's own (`desktop`).
+    pub fn icon_px(&self, desktop: u16) -> u16 {
+        self.icon_size.filter(|s| ICON_SIZES.contains(s)).map_or(desktop, u16::from)
     }
 
     /// The panel colour as `0xRRGGBB`, if one is set and valid.
@@ -761,13 +761,14 @@ mod tests {
     #[test]
     fn a_vial_look_has_defaults_and_ignores_values_it_does_not_know() {
         let mut v = vial("a", &[]);
-        assert_eq!((v.icon_px(), v.color_rgb(), v.tint, v.title_center), (32, None, None, false));
+        assert_eq!((v.icon_px(48), v.color_rgb(), v.tint, v.title_center), (48, None, None, false), "like the desktop");
+        assert_eq!(v.icon_px(96), 96);
         v.icon_size = Some(48);
         v.color = Some("#1f3b73".into());
-        assert_eq!((v.icon_px(), v.color_rgb()), (48, Some(0x1f3b73)));
+        assert_eq!((v.icon_px(96), v.color_rgb()), (48, Some(0x1f3b73)), "its own size wins");
         v.icon_size = Some(40);
         v.color = Some("blue".into());
-        assert_eq!((v.icon_px(), v.color_rgb()), (32, None), "unknown size and colour fall back");
+        assert_eq!((v.icon_px(32), v.color_rgb()), (32, None), "unknown size and colour fall back");
         let json = r#"{"id":"v","name":"V","rect":{"x":0.0,"y":0.0,"width":0.2,"height":0.2},"items":[]}"#;
         let old: Vial = serde_json::from_str(json).unwrap();
         assert!(old.tint.is_none() && old.color.is_none() && old.icon_size.is_none() && !old.title_center);

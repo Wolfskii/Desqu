@@ -19,10 +19,41 @@ pub fn command_for(exe: &str, args: &str) -> String {
     format!("\"{exe}\" {args} --autostart")
 }
 
-/// A build folder or a debug build is not somewhere to start from at every sign-in.
+/// A build folder (debug or release) is not somewhere to start from at every sign-in: what is there
+/// is replaced by each build, and the apps next to it may be older than the installed ones.
 pub fn is_startable(exe: &str) -> bool {
     let lower = exe.to_lowercase().replace('/', "\\");
-    !(lower.contains("\\target\\debug\\") || lower.contains("\\target\\release\\deps\\"))
+    !(lower.contains("\\target\\debug\\") || lower.contains("\\target\\release\\"))
+}
+
+/// The command the app's Run entry holds now, if it has one.
+pub fn command_of(id: &Identity) -> Option<String> {
+    let (key, value) = (HSTRING::from(RUN_KEY), HSTRING::from(id.startup_name()));
+    let mut len = 0u32;
+    // SAFETY: a size query, then a read into a buffer of that size.
+    unsafe {
+        if RegGetValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(value.as_ptr()), RRF_RT_REG_SZ, None, None, Some(&mut len)) != ERROR_SUCCESS {
+            return None;
+        }
+        let mut buf = vec![0u16; (len as usize).div_ceil(2)];
+        if RegGetValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(value.as_ptr()), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len)) != ERROR_SUCCESS {
+            return None;
+        }
+        let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..end]))
+    }
+}
+
+/// An entry that is on but starts another copy of the app (an older install, a build folder) is
+/// pointed at this one, when this one may start at sign-in. Returns whether it was rewritten.
+pub fn repoint(id: &Identity, args: &str) -> Result<bool, String> {
+    let Some(stored) = command_of(id) else { return Ok(false) };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = exe.to_str().ok_or("the program path is not valid text")?;
+    if !is_startable(exe) || stored == command_for(exe, args) {
+        return Ok(false);
+    }
+    set_as(id.startup_name(), exe, args, true).map(|_| true)
 }
 
 pub fn is_enabled(id: &Identity) -> bool {
@@ -86,6 +117,7 @@ mod tests {
         assert!(!is_startable(r"C:\code\Desqu\apps\vials-gpui\target\debug\vials-gpui.exe"));
         assert!(!is_startable(r"C:/code/x/target/debug/vials-gpui.exe"));
         assert!(!is_startable(r"C:\code\x\target\release\deps\vials_gpui.exe"));
+        assert!(!is_startable(r"C:\code\Desqu\apps\desqu-gpui\target\release\desqu-gpui.exe"), "a release build folder too");
     }
 
     #[test]

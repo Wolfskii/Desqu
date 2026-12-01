@@ -29,7 +29,7 @@ impl Drop for ScreenboundViews {
     }
 }
 
-// The Tauri app's colours (packages/ui/src/tokens.css).
+// The colours of the Tauri Desqu this window replaced, kept so the look stays the same.
 const SURFACE_0: u32 = 0x111317;
 const SURFACE_1: u32 = 0x181b20;
 const SURFACE_2: u32 = 0x22262d;
@@ -83,9 +83,15 @@ fn status_color(status: Status) -> u32 {
 /// passes `--autostart`, so a sign-in start stays in the tray and starts only those apps.
 pub fn sync_autostart(settings: &Settings) {
     let wanted = settings.should_autostart();
+    // The entry adds `--autostart` itself.
     if desqu_native_shell::autostart::is_enabled(&crate::ID) != wanted {
-        if let Err(e) = desqu_native_shell::autostart::set(&crate::ID, "--autostart", wanted) {
+        if let Err(e) = desqu_native_shell::autostart::set(&crate::ID, "", wanted) {
             eprintln!("could not change the startup entry: {e}");
+        }
+    } else if wanted {
+        // On, but maybe for another copy of Desqu (a build folder, an older install): this one starts instead.
+        if let Err(e) = desqu_native_shell::autostart::repoint(&crate::ID, "") {
+            eprintln!("could not update the startup entry: {e}");
         }
     }
 }

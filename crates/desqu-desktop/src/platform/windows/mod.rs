@@ -188,6 +188,29 @@ pub(crate) fn thumbnail_png_standalone(id: &str, size: u32) -> DesktopResult<Vec
     with_com(|| unsafe { shell::thumbnail_png(id, size) })
 }
 
+/// The desktop's icon size at 100 % scale, read live from Explorer's view.
+pub(crate) fn desktop_icon_size() -> DesktopResult<u32> {
+    // SAFETY: shell calls on this thread inside its own COM apartment.
+    with_com(|| unsafe { shell::desktop_icon_size() })
+}
+
+/// The font of the desktop's icon labels (the text size in Settings changes it): family and height
+/// in pixels at 100 % scale.
+pub(crate) fn icon_label_font() -> Option<(String, f32)> {
+    use windows::Win32::Graphics::Gdi::LOGFONTW;
+    use windows::Win32::UI::HiDpi::SystemParametersInfoForDpi;
+    use windows::Win32::UI::WindowsAndMessaging::SPI_GETICONTITLELOGFONT;
+    let mut font = LOGFONTW::default();
+    // SAFETY: the call fills the LOGFONTW it is given, sized as it asks.
+    unsafe {
+        SystemParametersInfoForDpi(SPI_GETICONTITLELOGFONT.0, std::mem::size_of::<LOGFONTW>() as u32, Some(&mut font as *mut _ as *mut _), 0, 96).ok()?;
+    }
+    let end = font.lfFaceName.iter().position(|c| *c == 0).unwrap_or(font.lfFaceName.len());
+    let family = String::from_utf16_lossy(&font.lfFaceName[..end]);
+    let height = font.lfHeight.unsigned_abs() as f32;
+    (!family.is_empty() && height > 0.0).then_some((family, height))
+}
+
 pub(crate) fn icons_visible() -> DesktopResult<bool> {
     // SAFETY: plain window lookup and visibility query.
     unsafe { shell::icons_visible() }

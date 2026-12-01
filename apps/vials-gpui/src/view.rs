@@ -15,6 +15,39 @@ use vials_core::model::PixelRect;
 use vials_core::nav;
 
 use crate::engine::Engine;
+
+/// The desktop's icon size (100 % scale) and the font of its labels, as Windows has them now: vials
+/// draw their items the same way. Refreshed by [`refresh_desktop_look`].
+static DESKTOP_ICON_PX: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(48);
+static LABEL_FONT: std::sync::Mutex<Option<(SharedString, f32)>> = std::sync::Mutex::new(None);
+
+pub fn desktop_icon_px() -> u16 {
+    DESKTOP_ICON_PX.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn label_font() -> (Option<SharedString>, f32) {
+    match LABEL_FONT.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        Some((family, size)) => (Some(family), size),
+        None => (None, 12.0),
+    }
+}
+
+/// Reads the desktop's icon size and label font again; whether either changed. Call off the UI thread
+/// (it asks Explorer).
+pub fn refresh_desktop_look() -> bool {
+    let mut changed = false;
+    if let Ok(size) = desqu_desktop::desktop_icon_size() {
+        let size = size.clamp(16, 256) as u16;
+        changed |= DESKTOP_ICON_PX.swap(size, std::sync::atomic::Ordering::Relaxed) != size;
+    }
+    let font = desqu_desktop::icon_label_font().map(|(family, size)| (SharedString::from(family), size));
+    let mut current = LABEL_FONT.lock().unwrap_or_else(|e| e.into_inner());
+    if font.is_some() && *current != font {
+        *current = font;
+        changed = true;
+    }
+    changed
+}
 use crate::liquid;
 use crate::menu::{self, MenuEntry};
 use crate::theme::Theme;
@@ -125,7 +158,9 @@ pub struct VialView {
     /// A folder portal: the folder it was made for, the one it shows now, and what that held when last looked at.
     portal: Option<PortalState>,
     /// Icon size in pixels, and whether the title is centred: from the vial's own look.
-    icon_size: u8,
+    icon_size: u16,
+    /// The window's scale (DPI) the icons were fetched for: they are fetched at the size they are drawn.
+    icon_scale: f32,
     title_center: bool,
     /// How many items an Explorer drag over this window carries (0 when none): the picture Explorer draws is a single
     /// icon over our windows, so the window says how many are coming.
@@ -247,7 +282,8 @@ impl VialView {
             items: Vec::new(),
             icons: HashMap::new(),
             icons_requested: HashSet::new(),
-            icon_size: live.as_ref().and_then(|l| l.engine.vials().into_iter().find(|v| v.id == l.vial_id)).map_or(32, |v| v.icon_px()),
+            icon_size: live.as_ref().and_then(|l| l.engine.vials().into_iter().find(|v| v.id == l.vial_id)).map_or(desktop_icon_px(), |v| v.icon_px(desktop_icon_px())),
+            icon_scale: 1.0,
             title_center: live.as_ref().and_then(|l| l.engine.vials().into_iter().find(|v| v.id == l.vial_id)).is_some_and(|v| v.title_center),
             tabs: Vec::new(),
             active_tab: None,
@@ -517,7 +553,11 @@ impl VialView {
         if let Some(vial) = live.engine.vials().into_iter().find(|v| v.id == live.vial_id) {
             self.name = vial.name.clone().into();
             self.locked = vial.locked;
-            self.icon_size = vial.icon_px();
+            let size = vial.icon_px(desktop_icon_px());
+            if size != self.icon_size {
+                self.icon_size = size;
+                self.refetch_icons(cx);
+            }
             self.title_center = vial.title_center;
             let config = live.engine.config();
             self.privacy_mask = config.privacy_mask;
@@ -528,6 +568,13 @@ impl VialView {
         cx.notify();
     }
 
+    /// The icon size or the screen's scale changed: fetch every icon again at the new size.
+    fn refetch_icons(&mut self, cx: &mut Context<Self>) {
+        self.icons_requested.clear();
+        let wanted: Vec<String> = self.items.iter().filter(|it| !it.missing).map(|it| it.id.clone()).collect();
+        self.request_icons(wanted, cx);
+    }
+
     /// Icons come from the shell (about 6 ms each) and some handlers (.url shortcuts) only work in a
     /// single-threaded COM apartment, which GPUI's pool threads are not: one plain thread of our own
     /// fetches them, and the UI picks them up as they arrive.
@@ -536,11 +583,14 @@ impl VialView {
             return;
         }
         self.icons_requested.extend(wanted.iter().cloned());
+        // Fetched at the pixel size they are drawn at, as Explorer does (scaling a bigger one down looks
+        // different: Windows draws some icons, web shortcuts among them, differently per size).
+        let pixels = (f32::from(self.icon_size) * self.icon_scale).round().clamp(16.0, 256.0) as u32;
         let (tx, rx) = std::sync::mpsc::channel::<(String, Vec<u8>)>();
         std::thread::spawn(move || {
             for id in wanted {
                 // A picture of the contents where there is one (images, videos, documents), else the icon.
-                if let Ok(png) = desqu_desktop::thumbnail_png(&id, 64).or_else(|_| desqu_desktop::icon_png(&id, 64)) {
+                if let Ok(png) = desqu_desktop::thumbnail_png(&id, pixels) {
                     if tx.send((id, png)).is_err() {
                         return;
                     }
@@ -650,7 +700,7 @@ impl VialView {
             if self.shown_collapsed() {
                 r.bottom = r.top + self.placement.collapsed_height;
             }
-            win::place_at_bottom(hwnd, &r);
+            win::place_keeping_order(hwnd, &r);
         }
     }
 
@@ -898,8 +948,9 @@ impl VialView {
             .checked(checked)
         };
         let mut entries = Vec::new();
+        entries.push(entry("Icons like the desktop".to_string(), vial.icon_size.is_none(), Box::new(|v| v.icon_size = None)));
         for (size, label) in [(24u8, "Small icons"), (32, "Medium icons"), (48, "Large icons")] {
-            entries.push(entry(label.to_string(), vial.icon_px() == size, Box::new(move |v| v.icon_size = Some(size))));
+            entries.push(entry(label.to_string(), vial.icon_size == Some(size), Box::new(move |v| v.icon_size = Some(size))));
         }
         entries.push(MenuEntry::separator());
         entries.push(entry("Default colour".into(), vial.color.is_none(), Box::new(|v| v.color = None)));
@@ -1136,7 +1187,7 @@ impl VialView {
                     cx.notify();
                 }
                 _ => {
-                    if let Some(typed) = k.key_char.as_ref().filter(|_| !k.modifiers.control && !k.modifiers.alt) {
+                    if let Some(typed) = crate::field::typed_text(k) {
                         if std::mem::take(&mut self.rename_fresh) {
                             text.clear();
                         }
@@ -1166,7 +1217,7 @@ impl VialView {
                     return;
                 }
                 _ => {
-                    if let Some(typed) = k.key_char.as_ref().filter(|_| !k.modifiers.control && !k.modifiers.alt) {
+                    if let Some(typed) = crate::field::typed_text(k) {
                         if text.chars().count() < 80 {
                             text.push_str(typed);
                             self.search_changed(cx);
@@ -1401,7 +1452,8 @@ impl VialView {
                     r.right += dx;
                     r.top += dy;
                     r.bottom += dy;
-                    win::place_at_bottom(hwnd, &r);
+                    // The vial being dragged goes over the others, and stays there.
+                    win::place_above_vials(hwnd, &r);
                 }
             }
             return;
@@ -1431,6 +1483,10 @@ impl Render for VialView {
             if let Some(hwnd) = win::hwnd(window) {
                 vials_platform::apply_mica(hwnd.0 as isize, self.theme.mica);
             }
+        }
+        if (window.scale_factor() - self.icon_scale).abs() > 0.01 {
+            self.icon_scale = window.scale_factor();
+            self.refetch_icons(cx);
         }
         let t = self.theme;
         let chevron = div()
@@ -1539,8 +1595,12 @@ impl Render for VialView {
         let live = self.live.is_some();
         let is_portal = self.portal.is_some();
         let icon_px = f32::from(self.icon_size);
-        // The icon plus room for a two-line name on each side.
-        let item_w = icon_px + 52.0;
+        // Like a desktop cell: at least the desktop's spacing, wider for big icons.
+        let item_w = (icon_px + 28.0).max(76.0);
+        let (font_family, font_px) = label_font();
+        // The desktop draws its white labels with a shadow; a light label in a vial gets one too.
+        let text_rgb = t.text >> 8;
+        let light_text = ((text_rgb >> 16) & 0xff) + ((text_rgb >> 8) & 0xff) + (text_rgb & 0xff) > 3 * 160;
         let grid = div()
             // Where the items were drawn (window coordinates, one per child): what the box is held against.
             .on_children_prepainted(move |all, _, _| {
@@ -1632,7 +1692,22 @@ impl Render for VialView {
                         }
                     }))
                     .child(icon)
-                    .child(div().text_xs().max_w_full().h(px(34.)).overflow_hidden().text_center().child(if masked { SharedString::from("\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}") } else { item.name.clone() }))
+                    .child({
+                        let name = if masked { SharedString::from("\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}") } else { item.name.clone() };
+                        let label = |text: SharedString| {
+                            let d = div().w_full().text_size(px(font_px)).line_height(px((font_px * 1.34).round())).text_center().line_clamp(2).text_ellipsis();
+                            let d = match &font_family {
+                                Some(family) => d.font_family(family.clone()),
+                                None => d,
+                            };
+                            d.child(text)
+                        };
+                        let mut holder = div().relative().w_full();
+                        if light_text {
+                            holder = holder.child(label(name.clone()).absolute().top(px(1.)).left(px(1.)).text_color(rgba(0x000000b0)));
+                        }
+                        holder.child(label(name).relative())
+                    })
                     .when(live && !is_portal, |d| {
                         d.child(
                             div()
