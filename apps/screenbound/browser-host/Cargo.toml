@@ -7,7 +7,7 @@ edition = "2021"
 rust-version = "1.80"
 
 # Started by the browser (native messaging). Depends only on the framing crate and Windows APIs:
-# no Tauri, no module code (see scripts/check-standalone-deps.ps1).
+# no Tauri, no module code (it only relays bytes).
 [[bin]]
 name = "desqu-browser-host"
 path = "src/main.rs"

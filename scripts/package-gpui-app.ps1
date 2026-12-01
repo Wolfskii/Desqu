@@ -2,7 +2,7 @@
 #   pwsh scripts/package-gpui-app.ps1 -App vials        -> apps/vials-gpui/dist/Vials-GPUI_<version>_x64-setup.exe
 #   pwsh scripts/package-gpui-app.ps1 -App workspaces | screenbound
 #   pwsh scripts/package-gpui-app.ps1 -App desqu        (the shell, with Vials, Workspaces and Screenbound inside)
-# NSIS is found on PATH, or in the folder the Tauri bundler downloads it to ($env:LOCALAPPDATA\tauri\NSIS).
+# NSIS is found on PATH, in %ProgramFiles(x86)%\NSIS, or where an old Tauri build downloaded it.
 param([Parameter(Mandatory)][ValidateSet('vials', 'workspaces', 'screenbound', 'desqu')][string]$App)
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
@@ -20,8 +20,12 @@ $apps = @{
 $a = $apps[$App]
 
 $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
-if (-not $makensis) { $makensis = Join-Path $env:LOCALAPPDATA 'tauri/NSIS/makensis.exe' }
-if (-not (Test-Path $makensis)) { throw 'makensis.exe not found: install NSIS, or run a Tauri build once so it downloads it.' }
+if (-not $makensis) {
+    # Where the NSIS installer puts it, or the copy an old Tauri build downloaded.
+    $makensis = @((Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'), (Join-Path $env:LOCALAPPDATA 'tauri/NSIS/makensis.exe')) |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+if (-not $makensis) { throw 'makensis.exe not found: install NSIS (winget install NSIS.NSIS).' }
 
 function Build-App([string]$name) {
     Push-Location (Join-Path $root "apps/$name-gpui")

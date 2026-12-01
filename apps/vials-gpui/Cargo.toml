@@ -1,11 +1,11 @@
 [package]
 name = "vials-gpui"
 version = "0.9.0"
-description = "Vials with GPUI instead of Tauri + WebView2"
+description = "Vials, a Desqu app (GPUI)"
 edition = "2021"
 publish = false
 
-# Standalone workspace: the Tauri apps and their CI are not affected by GPUI's dependency tree.
+# Standalone workspace: GPUI's dependency tree stays out of the shared crates' workspace at the root.
 [workspace]
 
 [build-dependencies]

@@ -4,7 +4,7 @@
 //! off-screen (and restoring them), journaling every change so a crash never loses an item's
 //! position, or, where Windows no longer allows that, by switching the desktop's own icon layer off
 //! so that an owner draws the icons itself ("surface" mode). See
-//! `apps/vials/docs/desktop-research.md` for the measurements behind both.
+//! `docs/desktop-research.md` for the measurements behind both.
 //!
 //! One layer exists per process, shared by every module through [`open`]; a named lock keeps two
 //! *processes* (for example a standalone Vials and Desqu) from rearranging the desktop at once.

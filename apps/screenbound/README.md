@@ -70,32 +70,26 @@ happened. We apply the zone as fast as we can; on most setups the flash is very 
 
 ## Install
 
-Download one of these from a release:
+Download `Screenbound-GPUI_<version>_x64-setup.exe` from a release and run it. It installs for your user only
+(no administrator rights) into `%LOCALAPPDATA%\Programs\Screenbound GPUI`; uninstall it from Windows' app list.
+Windows SmartScreen may warn on first run because the installer is not code-signed
+(*More info → Run anyway*). It is also part of [Desqu](../desqu-gpui/README.md).
 
-| File | Use it when |
-| --- | --- |
-| `Screenbound_*_x64-setup.exe` | You want a normal install (recommended) |
-| `Screenbound_*_x64.msi` | You deploy with MSI tooling |
-| `Screenbound_*_x64-portable.exe` | You want to run it without installing |
-
-Windows 10/11 with WebView2 (preinstalled on Windows 11). Settings live in
+Windows 10/11. Settings live in
 `%APPDATA%\io.github.wolfskii.screenbound` and survive reinstalls unless you check **Delete app data** when
 uninstalling.
 
 ## Build from source
 
-Prerequisites: Rust (stable, MSVC), Node 20+, [Task](https://taskfile.dev), WebView2.
-
-From the repository root (see [README](../../README.md)):
+Prerequisites: Rust (stable, MSVC), [Task](https://taskfile.dev), and [NSIS](https://nsis.sourceforge.io) for
+the installer. The app is `apps/screenbound-gpui`; the engine it runs is the library in `module/`. From the
+repository root (see [README](../../README.md)):
 
 ```powershell
-task install              # once: npm dependencies for the whole workspace
-task screenbound:dev      # run locally
-task screenbound:release  # NSIS + MSI + portable exe into dist/screenbound/
-task screenbound:deploy   # build and install for the current user
+task gpui:screenbound                 # run locally
+task gpui:ci                          # tests and clippy for every app
+task gpui:package APP=screenbound     # installer into apps/screenbound-gpui/dist/
 ```
-
-`task screenbound:ci` runs the type check, unit tests and clippy. `task --list` shows everything else.
 
 ## Upgrading from ScreenBound 0.1.0
 

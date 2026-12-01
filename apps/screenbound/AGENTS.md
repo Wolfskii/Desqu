@@ -11,22 +11,18 @@ window* to a user-defined zone of the monitor. Not browser PiP, not an overlay, 
 ## Architecture (keep these boundaries)
 
 ```
-Svelte UI (src/)              config, visualization, diagnostics — no window logic
-  │ invoke / events (src/lib/api.ts)
-Tauri commands (src-tauri/src/commands.rs)   thin forwarding only
-  │ EngineHandle::call (channel → single engine thread)
-Engine (src-tauri/src/engine/)               state machine: detect, apply, restore, journal
+GPUI app (apps/screenbound-gpui)       config, visualization, diagnostics — no window logic
+  │ runtime.rs: EngineHandle::call (channel → single engine thread)
+Engine (module/src/engine/)            state machine: detect, apply, restore, journal
   │ PlatformWindowManager trait
-Core (src-tauri/src/core/)                   pure logic: geometry, zones, rules, heuristics, config
-Platform (src-tauri/src/platform/windows/)   Win32 only: monitors, window state/styles, WinEvent hooks
+Core (module/src/core/)                pure logic: geometry, zones, rules, heuristics, config
+Platform (module/src/platform/windows/) Win32 only: monitors, window state/styles, WinEvent hooks
 ```
 
 - `core/` must never call native APIs. Anything decidable from data belongs here, with unit tests.
 - The engine is single-threaded and owns its state; talk to it through `EngineHandle`.
 - No app-specific branches (`if chrome`). Apps are targeted by `WindowRule` matchers in config.
   A native workaround is acceptable only when generic (e.g. `SWP_NOSENDCHANGING`) and documented.
-
-(Paths above are from before the module split; they move under `module/` in Phase 2.)
 
 ## Browser bridge
 

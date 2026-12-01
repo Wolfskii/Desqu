@@ -7,7 +7,7 @@
 //! touched, so a crash can never leave one hidden for good. The other way switches the desktop's
 //! own icon layer off and lets the owners draw the icons themselves; the journal then records that
 //! switch. (Items used to be *parked* off-screen; Windows 11 build 26300 stopped allowing that, see
-//! `apps/vials/docs/desktop-research.md`. Journals written back then are still understood.)
+//! `docs/desktop-research.md`. Journals written back then are still understood.)
 
 use std::collections::HashSet;
 use std::path::Path;

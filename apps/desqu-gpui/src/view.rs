@@ -29,7 +29,7 @@ impl Drop for ScreenboundViews {
     }
 }
 
-// The Tauri app's colours (packages/ui/src/tokens.css).
+// The colours of the Tauri Desqu this window replaced, kept so the look stays the same.
 const SURFACE_0: u32 = 0x111317;
 const SURFACE_1: u32 = 0x181b20;
 const SURFACE_2: u32 = 0x22262d;

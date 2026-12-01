@@ -1,7 +1,7 @@
 # Writes the update manifest the GPUI apps read ("Check now"): apps/<app>-gpui/dist/feed/latest.json.
 # The GPUI apps only point at the download (they never install anything), so no signature is needed.
-# Publish the file at https://wolfskii.github.io/Desqu/updates/<app>-gpui/latest.json (the same place the
-# Tauri feeds go) and attach the installer from `package-gpui-app.ps1` to the release named by -Tag.
+# The Release workflow publishes it at https://wolfskii.github.io/Desqu/updates/<app>-gpui/latest.json and
+# attaches the installer from `package-gpui-app.ps1` to the release named by -Tag.
 #   pwsh scripts/write-gpui-update-feed.ps1 -App vials -Tag gpui-v0.4.0 -Notes "First GPUI build"
 param(
     [Parameter(Mandatory)][ValidateSet('vials', 'workspaces', 'screenbound', 'desqu')][string]$App,

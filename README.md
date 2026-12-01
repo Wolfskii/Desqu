@@ -11,14 +11,18 @@ installs on its own.
 
 | Product | What it does | Status |
 | --- | --- | --- |
-| [Desqu](apps/desqu/README.md) | One app that hosts all the utilities below, with one tray icon and central settings | Available |
+| [Desqu](apps/desqu-gpui/README.md) | One app that runs all the utilities below, with one tray icon and central settings | Available |
 | [Screenbound](apps/screenbound/README.md) | Keeps fullscreen apps inside a zone you choose on your monitor | Available |
-| [Vials](apps/vials/README.md) | Desktop containers for shortcuts, apps and folders | Available |
-| [Workspaces](apps/workspaces/README.md) | Desktop icons that belong to a virtual desktop | Available |
+| [Vials](apps/vials-gpui/README.md) | Desktop containers for shortcuts, apps and folders | Available |
+| [Workspaces](apps/workspaces-gpui/README.md) | Desktop icons that belong to a virtual desktop | Available |
+
+The apps are native Rust with [GPUI](https://www.gpui.rs) for the windows (no WebView). The browser add-on
+for Screenbound is in `apps/browser-extension`.
 
 ## Build
 
-Prerequisites: Rust (stable, MSVC) and [Task](https://taskfile.dev). Node 20+ only for the browser extension.
+Prerequisites: Rust (stable, MSVC) and [Task](https://taskfile.dev). [NSIS](https://nsis.sourceforge.io) to build
+installers. Node 20+ only for the browser extension.
 
 ```powershell
 task dev                   # run Desqu with its apps (builds them first; the first build compiles GPUI and takes a few minutes)
@@ -31,14 +35,16 @@ task gpui:package APP=desqu   # build an installer (vials, workspaces, screenbou
 
 ## Repository layout
 
-- `apps/` — one folder per product
-- `crates/`, `packages/` — code shared between products (added as the transformation progresses)
-- `scripts/` — shared, parameterized PowerShell scripts
+- `apps/<app>-gpui` — the four apps, each its own cargo workspace
+- `apps/screenbound/module`, `apps/screenbound/browser-host` — Screenbound's engine and the browser's native host
+- `apps/browser-extension` — the browser add-on
+- `crates/` — code shared between the apps
+- `scripts/` — packaging, versions and update feeds
 
 ## Docs
 
 - [docs/architecture.md](docs/architecture.md) — how modules, shell and apps fit together
 - [docs/releasing.md](docs/releasing.md) — how releases and updates work
 - [AGENTS.md](AGENTS.md) — repository-wide engineering rules
-- [DESQU-PLAN.md](DESQU-PLAN.md) — the transformation plan and progress log
-- [PLAN.md](PLAN.md) — index of per-product status
+- [docs/feature-update-plan.md](docs/feature-update-plan.md) — the work list and its status
+- [docs/gpui-migration.md](docs/gpui-migration.md) — how the apps moved from Tauri to GPUI

@@ -1,8 +1,9 @@
 name: Release
 
-# One release for the whole family. Tag `v<version>` (e.g. v0.4.0), or run this workflow by hand with the
-# version (the repository must already be at it). Desqu, Screenbound, Vials, Workspaces and the browser
-# add-on build in parallel. The release and the update feeds are published once, after every build passed.
+# One release for the whole family. Tag `v<version>` (e.g. v0.10.0), or run this workflow by hand with the
+# version (the repository must already be at it). The installers of Desqu, Screenbound, Vials and Workspaces
+# and the browser add-on build in parallel. The release and the update feeds are published once, after every
+# build passed.
 on:
   push:
     tags:
@@ -54,53 +55,55 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - app: desqu
-            key: DESQU
-          - app: screenbound
-            key: SCREENBOUND
-          - app: vials
-            key: VIALS
-          - app: workspaces
-            key: WORKSPACES
+        # Desqu's installer carries all four programs; each app also has one of its own.
+        app: [desqu, screenbound, vials, workspaces]
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
-
-      - uses: arduino/setup-task@v2
         with:
-          version: 3.x
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          workspaces: |
+            .
+            apps/vials-gpui
+            apps/workspaces-gpui
+            apps/screenbound-gpui
+            apps/desqu-gpui
 
-      - run: npm ci
+      - name: Make sure NSIS is there
+        shell: pwsh
+        run: |
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS'
+          if (-not (Test-Path (Join-Path $nsis 'makensis.exe'))) { choco install nsis -y --no-progress }
+          Add-Content $env:GITHUB_PATH $nsis
 
-      # The product's updater key is a repository secret (DESQU_/SCREENBOUND_/VIALS_/WORKSPACES_
-      # UPDATER_KEY, optional *_UPDATER_KEY_PASSWORD). Without it the build fails on purpose.
-      - name: Build, sign and collect the installers
+      - name: Build the installer
+        shell: pwsh
+        run: ./scripts/package-gpui-app.ps1 -App '${{ matrix.app }}'
+
+      # The version's section of the app's CHANGELOG is the release notes and the text the app shows.
+      # The apps only point at the download (they never install by themselves), so the feed is not signed.
+      - name: Write the release notes and the update feed
         shell: pwsh
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets[format('{0}_UPDATER_KEY', matrix.key)] }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets[format('{0}_UPDATER_KEY_PASSWORD', matrix.key)] }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
-          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw "Secret ${{ matrix.key }}_UPDATER_KEY is not set" }
-          task ${{ matrix.app }}:release:signed
-
-      - name: Write the update feed
-        shell: pwsh
-        run: ./scripts/write-update-feed.ps1 -App '${{ matrix.app }}' -Tag '${{ needs.check.outputs.tag }}'
+          $log = 'apps/${{ matrix.app }}-gpui/CHANGELOG.md'
+          $notes = ''
+          if (Test-Path $log) {
+            $m = [regex]::Match((Get-Content -Raw $log), "(?ms)^## $([regex]::Escape($env:VERSION))[ \t]*\r?\n(.*?)(?=^## |\z)")
+            if ($m.Success) { $notes = $m.Groups[1].Value.Trim() }
+          }
+          if (-not $notes) { $notes = "Version $env:VERSION." }
+          New-Item -ItemType Directory -Force 'apps/${{ matrix.app }}-gpui/dist' | Out-Null
+          [System.IO.File]::WriteAllText("$PWD/apps/${{ matrix.app }}-gpui/dist/RELEASE_NOTES.md", $notes, (New-Object System.Text.UTF8Encoding($false)))
+          ./scripts/write-gpui-update-feed.ps1 -App '${{ matrix.app }}' -Tag '${{ needs.check.outputs.tag }}' -Notes $notes
 
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.app }}
-          path: dist/${{ matrix.app }}
+          path: apps/${{ matrix.app }}-gpui/dist
           if-no-files-found: error
 
   browser:
@@ -188,7 +191,8 @@ jobs:
             $app = $dir.Name -replace '^dist-', ''
             $feed = Join-Path $dir.FullName 'feed/latest.json'
             if (-not (Test-Path $feed)) { throw "No update feed for $app" }
-            $target = Join-Path $stage "updates/$app"
+            # Where the apps look: updates/<app>-gpui/latest.json.
+            $target = Join-Path $stage "updates/$app-gpui"
             New-Item -ItemType Directory -Force -Path $target | Out-Null
             Copy-Item -Force $feed (Join-Path $target 'latest.json')
           }

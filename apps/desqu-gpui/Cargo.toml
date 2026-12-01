@@ -5,7 +5,7 @@ description = "Desqu with GPUI: one tray icon and one window for Vials, Workspac
 edition = "2021"
 publish = false
 
-# Standalone workspace: the Tauri apps and their CI are not affected by GPUI's dependency tree.
+# Standalone workspace: GPUI's dependency tree stays out of the shared crates' workspace at the root.
 [workspace]
 
 [build-dependencies]
@@ -17,7 +17,7 @@ desqu-native-shell = { path = "../../crates/desqu-native-shell" }
 vials-core = { path = "../../crates/vials-core" }
 workspaces-core = { path = "../../crates/workspaces-core" }
 screenbound-gpui = { path = "../screenbound-gpui" }
-screenbound-module = { path = "../screenbound/module", default-features = false }
+screenbound-module = { path = "../screenbound/module" }
 workspaces-platform = { path = "../../crates/workspaces-platform" }
 desqu-desktop = { path = "../../crates/desqu-desktop" }
 serde = { version = "1", features = ["derive"] }
