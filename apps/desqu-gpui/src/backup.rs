@@ -104,7 +104,7 @@ pub fn restore(paths: &Paths, zip: &Path) -> Result<Vec<&'static str>, String> {
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let result = (|| {
-        run_powershell("Expand-Archive -LiteralPath $env:DESQU_ITEMS -DestinationPath $env:DESQU_TARGET -Force -ErrorAction Stop", &zip.to_string_lossy(), &work)?;
+        run_powershell("Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory($env:DESQU_ITEMS, $env:DESQU_TARGET)", &zip.to_string_lossy(), &work)?;
         let mut found = Vec::new();
         for (name, target) in paths.entries() {
             let source = work.join(name);
