@@ -86,9 +86,9 @@ the installer. The app is `apps/screenbound-gpui`; the engine it runs is the lib
 repository root (see [README](../../README.md)):
 
 ```powershell
-task gpui:screenbound                 # run locally
-task gpui:ci                          # tests and clippy for every app
-task gpui:package APP=screenbound     # installer into apps/screenbound-gpui/dist/
+task screenbound                 # run locally
+task ci                          # tests and clippy for every app
+task package APP=screenbound     # installer into apps/screenbound-gpui/dist/
 ```
 
 ## Upgrading from ScreenBound 0.1.0

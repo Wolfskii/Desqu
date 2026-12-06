@@ -1,5 +1,5 @@
 # Copies the Vials, Workspaces and Screenbound GPUI programs next to desqu-gpui.exe, where Desqu looks for
-# them. Build output only (ignored by git). Used by `task gpui:desqu`.
+# them. Build output only (ignored by git). Used by `task desqu`.
 $ErrorActionPreference = 'Stop'
 $apps = Join-Path $PSScriptRoot '..\apps'
 foreach ($name in 'vials', 'workspaces', 'screenbound') {

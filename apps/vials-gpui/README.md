@@ -56,9 +56,9 @@ default 20). Changing any of them restyles the open vials in place.
 ## Develop
 
 ```powershell
-task gpui:vials                 # run on your real desktop (vial items come back on quit)
-task gpui:ci                    # tests and clippy for every app
-task gpui:package APP=vials     # installer into apps/vials-gpui/dist/
+task vials                 # run on your real desktop (vial items come back on quit)
+task ci                    # tests and clippy for every app
+task package APP=vials     # installer into apps/vials-gpui/dist/
 ```
 
 End-to-end checks (temp configs; they refuse to run over a real install) are in `spikes/gpui-vials/*.ps1`.

@@ -1,7 +1,7 @@
 # Builds a Desqu GPUI app in release mode and packs it into a per-user installer with NSIS.
-#   pwsh scripts/package-gpui-app.ps1 -App vials        -> apps/vials-gpui/dist/Vials-GPUI_<version>_x64-setup.exe
-#   pwsh scripts/package-gpui-app.ps1 -App workspaces | screenbound
-#   pwsh scripts/package-gpui-app.ps1 -App desqu        (the shell, with Vials, Workspaces and Screenbound inside)
+#   pwsh scripts/package-app.ps1 -App vials        -> apps/vials-gpui/dist/Vials-GPUI_<version>_x64-setup.exe
+#   pwsh scripts/package-app.ps1 -App workspaces | screenbound
+#   pwsh scripts/package-app.ps1 -App desqu        (the shell, with Vials, Workspaces and Screenbound inside)
 # NSIS is found on PATH, in %ProgramFiles(x86)%\NSIS, or where an old Tauri build downloaded it.
 param([Parameter(Mandatory)][ValidateSet('vials', 'workspaces', 'screenbound', 'desqu')][string]$App)
 $ErrorActionPreference = 'Stop'
@@ -65,6 +65,6 @@ if ($a.Host) {
 }
 if ($a.Args) { $nsisArgs += "/DEXTRA_ARGS=$($a.Args)" }
 if ($a.Menu) { $nsisArgs += "/DDESKTOP_MENU_KEY=$($a.Menu)" }
-& $makensis @nsisArgs (Join-Path $root 'scripts/nsis/gpui-app.nsi')
+& $makensis @nsisArgs (Join-Path $root 'scripts/nsis/app.nsi')
 if ($LASTEXITCODE -ne 0) { throw 'makensis failed' }
 Write-Host "Built $out"

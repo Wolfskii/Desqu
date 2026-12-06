@@ -54,7 +54,7 @@ the installer. From the repository root:
 
 ```powershell
 task dev                      # build the four apps and run Desqu with them, no install
-task gpui:package APP=desqu   # installer into apps/desqu-gpui/dist/
+task package APP=desqu   # installer into apps/desqu-gpui/dist/
 ```
 
 See [../../docs/architecture.md](../../docs/architecture.md) for how the pieces fit together and

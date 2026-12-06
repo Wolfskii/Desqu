@@ -1,6 +1,6 @@
 ; Per-user installer for a Desqu GPUI app. No administrator rights needed.
 ;   makensis /DAPP=Vials /DKEY=VialsGpui /DEXEFILE=vials-gpui.exe /DEXTRA_ARGS=--live /DVERSION=0.4.0
-;            /DEXE=<path to the exe> /DOUT=<setup exe> gpui-app.nsi       (scripts/package-gpui-app.ps1 does this)
+;            /DEXE=<path to the exe> /DOUT=<setup exe> app.nsi       (scripts/package-app.ps1 does this)
 ; Silent install:   <setup>.exe /S            (optionally  /D=C:\some\folder  as the last argument)
 ; Silent uninstall: "<install folder>\uninstall.exe" /S
 ; The uninstaller never deletes the user's config. With /DDESKTOP_MENU_KEY=<registry key> it also removes

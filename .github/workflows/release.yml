@@ -80,7 +80,7 @@ jobs:
 
       - name: Build the installer
         shell: pwsh
-        run: ./scripts/package-gpui-app.ps1 -App '${{ matrix.app }}'
+        run: ./scripts/package-app.ps1 -App '${{ matrix.app }}'
 
       # The version's section of the app's CHANGELOG is the release notes and the text the app shows.
       # The apps only point at the download (they never install by themselves), so the feed is not signed.
@@ -98,7 +98,7 @@ jobs:
           if (-not $notes) { $notes = "Version $env:VERSION." }
           New-Item -ItemType Directory -Force 'apps/${{ matrix.app }}-gpui/dist' | Out-Null
           [System.IO.File]::WriteAllText("$PWD/apps/${{ matrix.app }}-gpui/dist/RELEASE_NOTES.md", $notes, (New-Object System.Text.UTF8Encoding($false)))
-          ./scripts/write-gpui-update-feed.ps1 -App '${{ matrix.app }}' -Tag '${{ needs.check.outputs.tag }}' -Notes $notes
+          ./scripts/write-update-feed.ps1 -App '${{ matrix.app }}' -Tag '${{ needs.check.outputs.tag }}' -Notes $notes
 
       - uses: actions/upload-artifact@v4
         with:

@@ -26,11 +26,11 @@ installers. Node 20+ only for the browser extension.
 
 ```powershell
 task dev                   # run Desqu with its apps (builds them first; the first build compiles GPUI and takes a few minutes)
-task gpui:vials            # run one app on its own: gpui:vials, gpui:workspaces, gpui:screenbound
+task vials            # run one app on its own: vials, workspaces, screenbound
 task test                  # unit tests for every app and shared crate
 task ci                    # unit tests and clippy for everything, plus the browser extension
 task --list                # every task
-task gpui:package APP=desqu   # build an installer (vials, workspaces, screenbound or desqu)
+task package APP=desqu   # build an installer (vials, workspaces, screenbound or desqu)
 ```
 
 ## Repository layout

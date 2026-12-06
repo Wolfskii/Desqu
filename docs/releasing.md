@@ -39,8 +39,8 @@ pwsh scripts/check-versions.ps1                            # every app agrees
 The workflow then:
 
 1. checks that every app's version matches the tag (`scripts/check-versions.ps1`),
-2. builds each app's installer (`scripts/package-gpui-app.ps1`; Desqu's carries all four programs and the
-   browser host) and its feed (`scripts/write-gpui-update-feed.ps1`),
+2. builds each app's installer (`scripts/package-app.ps1`; Desqu's carries all four programs and the
+   browser host) and its feed (`scripts/write-update-feed.ps1`),
 3. builds the add-on's store zips,
 4. creates the GitHub release with every installer, the zips and one `SHA256SUMS.txt`,
 5. publishes the feeds to `gh-pages` under `updates/<app>-gpui/`, leaving everything else there untouched.
@@ -48,11 +48,11 @@ The workflow then:
 ## Building locally
 
 ```powershell
-task gpui:package APP=desqu        # apps/desqu-gpui/dist/Desqu-GPUI_<version>_x64-setup.exe
-pwsh scripts/write-gpui-update-feed.ps1 -App desqu -Tag v0.10.0   # optional: dist/feed/latest.json
+task package APP=desqu        # apps/desqu-gpui/dist/Desqu-GPUI_<version>_x64-setup.exe
+pwsh scripts/write-update-feed.ps1 -App desqu -Tag v0.10.0   # optional: dist/feed/latest.json
 ```
 
-`package-gpui-app.ps1` finds `makensis.exe` on PATH or in `%ProgramFiles(x86)%\NSIS`. The installer runs
+`package-app.ps1` finds `makensis.exe` on PATH or in `%ProgramFiles(x86)%\NSIS`. The installer runs
 silently with `/S`.
 
 ## What users see

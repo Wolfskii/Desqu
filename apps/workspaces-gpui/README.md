@@ -36,9 +36,9 @@ virtual desktop and they show up only there; on your other desktops they are hid
 ## Develop
 
 ```powershell
-task gpui:workspaces                 # run locally
-task gpui:ci                         # tests and clippy for every app
-task gpui:package APP=workspaces     # installer into apps/workspaces-gpui/dist/
+task workspaces                 # run locally
+task ci                         # tests and clippy for every app
+task package APP=workspaces     # installer into apps/workspaces-gpui/dist/
 ```
 
 Quit any running Desqu or Workspaces first: only one process may own the desktop items.

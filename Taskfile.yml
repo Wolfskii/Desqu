@@ -1,12 +1,10 @@
 version: "3"
 
-# Repo-wide entry point. The apps are the GPUI ones (see Taskfile.gpui.yml): `task dev` runs Desqu,
-# `task gpui:<name>` runs one app on its own. `task --list` shows everything.
+# Repo-wide entry point. `task dev` runs Desqu with its apps, `task vials` (or workspaces, screenbound) runs one app
+# on its own. The first build compiles GPUI and takes a few minutes. `task --list` shows everything.
+# Each app is its own cargo workspace under apps/<name>-gpui.
 
 includes:
-  gpui:
-    taskfile: ./Taskfile.gpui.yml
-    dir: .
   browser:
     taskfile: ./apps/browser-extension/Taskfile.yml
     dir: ./apps/browser-extension
@@ -19,20 +17,59 @@ tasks:
       - task --list
 
   dev:
-    desc: Run Desqu (GPUI) with its apps, no install (same as gpui:desqu)
+    aliases: [desqu]
+    desc: Run Desqu with its apps locally, no install (it starts the apps that are on)
     interactive: true
     cmds:
-      - task: gpui:desqu
+      - task: build
+      # Desqu starts the modules from the folder it runs in, so put them next to it (build output, not tracked).
+      - pwsh -NoProfile -File scripts/stage-modules.ps1
+      - apps/desqu-gpui/target/release/desqu-gpui.exe
+
+  vials:
+    desc: Run Vials on your real desktop (hides vial items there; they come back on quit)
+    dir: apps/vials-gpui
+    interactive: true
+    cmds:
+      - cargo run --release -- --live
+
+  workspaces:
+    desc: Run Workspaces
+    dir: apps/workspaces-gpui
+    interactive: true
+    cmds:
+      - cargo run --release
+
+  screenbound:
+    desc: Run Screenbound
+    dir: apps/screenbound-gpui
+    interactive: true
+    cmds:
+      - cargo run --release
 
   install:
     desc: Install npm dependencies (the browser extension)
     cmds:
       - npm install
 
-  test:
-    desc: Unit tests for every app and shared crate (same as gpui:test)
+  build:
+    desc: Build the release binaries of every app
     cmds:
-      - task: gpui:test
+      - for: [vials-gpui, workspaces-gpui, screenbound-gpui, desqu-gpui]
+        cmd: cargo build --release --manifest-path apps/{{.ITEM}}/Cargo.toml
+
+  test:
+    desc: Unit tests for every app and shared crate
+    cmds:
+      - for: [vials-gpui, workspaces-gpui, screenbound-gpui, desqu-gpui]
+        cmd: cargo test --release --manifest-path apps/{{.ITEM}}/Cargo.toml
+      - cargo test --release -p vials-core -p vials-platform -p workspaces-core -p screenbound-module
+
+  lint:
+    desc: Clippy for every app
+    cmds:
+      - for: [vials-gpui, workspaces-gpui, screenbound-gpui, desqu-gpui]
+        cmd: cargo clippy --release --all-targets --manifest-path apps/{{.ITEM}}/Cargo.toml
 
   crates:
     desc: Unit tests and clippy for the shared crates (desqu-native-shell, desqu-desktop, desqu-ipc)
@@ -47,8 +84,16 @@ tasks:
       - cargo test -p screenbound-module -- --ignored --nocapture
 
   ci:
-    desc: CI for every app and shared crate
+    desc: CI for every app and shared crate (what GitHub runs)
     cmds:
       - task: crates
-      - task: gpui:ci
+      - task: test
+      - task: lint
       - task: browser:ci
+
+  package:
+    desc: "Build an installer: task package APP=vials|workspaces|screenbound|desqu"
+    requires:
+      vars: [APP]
+    cmds:
+      - pwsh scripts/package-app.ps1 -App {{.APP}}
