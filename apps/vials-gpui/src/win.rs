@@ -276,6 +276,14 @@ pub fn take_keyboard(hwnd: HWND) {
     }
 }
 
+/// Puts an activated vial back under every app's window (activating raises a window), still above the
+/// other vials. It stays the active window, so it keeps the keyboard.
+pub fn keep_under_apps(hwnd: HWND) {
+    if let Some(rect) = window_rect(hwnd) {
+        place_above_vials(hwnd, &rect);
+    }
+}
+
 /// Back to a window that never takes focus, below every app's window but on top of the other vials
 /// (it is the vial used last).
 pub fn release_keyboard(hwnd: HWND) {

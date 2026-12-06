@@ -266,11 +266,20 @@ impl VialView {
             cx.observe(&live.revision, |this, _, cx| this.reload(cx)).detach();
             // The window only takes the keyboard while it is being used.
             cx.observe_window_activation(window, |this, window, cx| {
-                if !window.is_window_active() {
-                    if let Some(hwnd) = win::hwnd(window) {
+                if let Some(hwnd) = win::hwnd(window) {
+                    if window.is_window_active() {
+                        // Windows raised the activated window above the apps; a vial is part of the desktop.
+                        win::keep_under_apps(hwnd);
+                    } else {
                         win::release_keyboard(hwnd);
                     }
-                    if this.editing.take().is_some() {
+                }
+                if !window.is_window_active() {
+                    // Clicking anywhere else (the desktop, an app, another vial) lets go of the selection.
+                    let had = this.editing.take().is_some() | !this.selected.is_empty();
+                    this.selected.clear();
+                    this.cursor = None;
+                    if had {
                         cx.notify();
                     }
                 }
@@ -763,6 +772,9 @@ impl VialView {
             win::take_keyboard(hwnd);
         }
         window.activate_window();
+        if let Some(hwnd) = win::hwnd(window) {
+            win::keep_under_apps(hwnd);
+        }
         window.focus(&self.focus);
     }
 
