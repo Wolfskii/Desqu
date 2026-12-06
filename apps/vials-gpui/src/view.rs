@@ -1763,8 +1763,29 @@ impl Render for VialView {
             .on_drag_move(cx.listener(|this, e: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
                 let count = e.drag(cx).paths().len();
                 if this.incoming != count {
+                    let started = this.incoming == 0;
                     this.incoming = count;
                     cx.notify();
+                    if started {
+                        // Windows tells nothing when the drag ends elsewhere (dropped on the desktop or on another
+                        // vial), so the hint goes when the drag is gone.
+                        cx.spawn(async move |this, cx| loop {
+                            cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
+                            let Ok(keep) = this.update(cx, |view, cx| {
+                                if view.incoming != 0 && !cx.has_active_drag() {
+                                    view.incoming = 0;
+                                    cx.notify();
+                                }
+                                view.incoming != 0
+                            }) else {
+                                break;
+                            };
+                            if !keep {
+                                break;
+                            }
+                        })
+                        .detach();
+                    }
                 }
             }))
             .size_full()
