@@ -1,6 +1,6 @@
 [package]
 name = "screenbound-gpui"
-version = "0.9.0"
+version = "0.9.1"
 description = "Screenbound, a Desqu app (GPUI)"
 edition = "2021"
 publish = false

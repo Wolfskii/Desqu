@@ -6037,7 +6037,7 @@ dependencies = [
 
 [[package]]
 name = "vials-gpui"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "desqu-desktop",
  "desqu-native-shell",

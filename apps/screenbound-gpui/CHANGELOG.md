@@ -5,6 +5,10 @@ version being released as the release notes and as the in-app update description
 
 ## Unreleased
 
+## 0.9.1
+
+- Version aligned with the rest of the Desqu family.
+
 ## 0.3.0
 
 - Browser integration (optional): a Browsers tab for the Desqu Fullscreen browser extension, with per-site

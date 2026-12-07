@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs before every `git push`: what GitHub Actions would reject is rejected here first.
+# Turn it on once with `task hooks`. Skip it for one push with `git push --no-verify`.
+exec pwsh -NoProfile -File scripts/pre-push.ps1

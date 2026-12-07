@@ -91,6 +91,16 @@ tasks:
       - task: lint
       - task: browser:ci
 
+  hooks:
+    desc: Turn on the pre-push check (versions, workflows, task ci) so a push GitHub would reject stops here
+    cmds:
+      - git config core.hooksPath .githooks
+
+  verify:
+    desc: The pre-push check by hand, without pushing
+    cmds:
+      - pwsh -NoProfile -File scripts/pre-push.ps1 </dev/null
+
   package:
     desc: "Build an installer: task package APP=vials|workspaces|screenbound|desqu"
     requires:

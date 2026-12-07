@@ -5,6 +5,13 @@ being released as the release notes and as the in-app update description.
 
 ## Unreleased
 
+## 0.9.1
+
+- Vials stay under your app windows when you click them, like the desktop itself.
+- Clicking elsewhere (the desktop, an app, another vial) deselects the items you selected.
+- The "Drop here" hint no longer stays on after a drag ends somewhere else.
+- Vials come back after a restart even when Windows renumbers the monitors.
+
 ## 0.3.0
 
 - Right-click an icon in a vial: Explorer's own context menu for that file, folder or shortcut
