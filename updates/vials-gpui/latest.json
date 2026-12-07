@@ -1,10 +1,10 @@
 {
-  "version": "0.9.0",
-  "notes": "Version 0.9.0.",
-  "pub_date": "2026-12-01T19:56:22Z",
+  "version": "0.9.1",
+  "notes": "- Vials stay under your app windows when you click them, like the desktop itself.\r\n- Clicking elsewhere (the desktop, an app, another vial) deselects the items you selected.\r\n- The \"Drop here\" hint no longer stays on after a drag ends somewhere else.\r\n- Vials come back after a restart even when Windows renumbers the monitors.",
+  "pub_date": "2026-12-07T07:32:58Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/Wolfskii/Desqu/releases/download/v0.9.0/Vials-GPUI_0.9.0_x64-setup.exe"
+      "url": "https://github.com/Wolfskii/Desqu/releases/download/v0.9.1/Vials-GPUI_0.9.1_x64-setup.exe"
     }
   }
 }
