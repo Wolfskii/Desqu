@@ -199,6 +199,10 @@ mod tests {
             title_center: false,
             source: None,
             tab_host: None,
+            steam: None,
+            covers: false,
+            cover_style: None,
+            installed_only: false,
         });
         let text = vials_summary(&v);
         assert!(text.contains("vials: 1, items in vials: 1"));
