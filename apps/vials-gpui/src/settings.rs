@@ -229,6 +229,11 @@ impl Render for SettingsView {
             .child(row("Peek hotkey", "Brings every vial above the open windows until you click elsewhere or press Esc").child(div().flex().flex_wrap().gap_1().children([("Off", ""), ("Win+Shift+Space", "win+shift+space"), ("Ctrl+Alt+V", "ctrl+alt+v")].into_iter().map(|(label, value)| {
                 button(label, cfg.peek_hotkey == value).id(label).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.change(cx, |c| c.peek_hotkey = value.to_string())))
             }))))
+            .child(row("Game covers", "How Steam vials draw the box art (a vial can choose its own in Look)").child(div().flex().gap_1().children(
+                [("Tilted boxes", vials_core::model::CoverStyle::Box), ("Flat", vials_core::model::CoverStyle::Flat)].into_iter().map(|(label, style)| {
+                    button(label, cfg.cover_style == style).id(label).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.change(cx, |c| c.cover_style = style)))
+                }),
+            )))
             .child(toggle("Colour from the wallpaper", "Vials take a dark shade of the wallpaper", cfg.wallpaper_tint, |c, v| c.wallpaper_tint = v))
             .child(toggle("Privacy mode", "Names and pictures stay hidden until the pointer is over a vial", cfg.privacy_mask, |c, v| c.privacy_mask = v))
             .child(toggle("Hide vials from screen sharing", "They do not show in shares, recordings or screenshots", cfg.hide_from_capture, |c, v| c.hide_from_capture = v))

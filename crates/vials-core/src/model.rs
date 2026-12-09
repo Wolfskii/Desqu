@@ -103,6 +103,9 @@ pub struct Vial {
     /// Games are drawn as box art (the cover of each Steam game shortcut) instead of icons.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub covers: bool,
+    /// How this vial draws game covers; `None` follows the setting for all vials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_style: Option<CoverStyle>,
     /// A folder portal: the vial shows this folder (any local, network or cloud folder) instead of items of
     /// the desktop. Nothing is hidden on the desktop and `items` stays empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -205,6 +208,17 @@ pub enum VialTheme {
     Liquid,
 }
 
+/// How game covers are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CoverStyle {
+    /// A box turned a little to the side, its spine showing, with a soft shadow.
+    #[default]
+    Box,
+    /// The cover as it is, flat.
+    Flat,
+}
+
 /// What the Glass look blurs the desktop with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -281,6 +295,9 @@ pub struct VialsConfig {
     /// How strongly the glass is tinted, 0 (clearest) to 100 (nearly solid).
     #[serde(default = "default_glass_tint")]
     pub glass_tint: u8,
+    /// How game covers are drawn in vials that do not choose for themselves.
+    #[serde(default)]
+    pub cover_style: CoverStyle,
     /// Items the user took out of a vial on purpose: rules never put them back.
     #[serde(default)]
     pub declined: Vec<String>,
@@ -310,6 +327,7 @@ impl Default for VialsConfig {
             theme: VialTheme::default(),
             glass_blur: GlassBlur::default(),
             glass_tint: default_glass_tint(),
+            cover_style: CoverStyle::default(),
             declined: Vec::new(),
             layouts: Vec::new(),
         }
@@ -439,6 +457,7 @@ impl VialsConfig {
                 title_center: false,
                 steam: None,
                 covers: false,
+                cover_style: None,
                 source: None,
                 tab_host: None,
             },
@@ -468,6 +487,7 @@ impl VialsConfig {
             title_center: false,
             steam: None,
             covers: false,
+            cover_style: None,
             source: None,
             tab_host: None,
         });
@@ -853,6 +873,7 @@ mod tests {
             title_center: false,
             steam: None,
             covers: false,
+            cover_style: None,
             source: None,
             tab_host: None,
         }

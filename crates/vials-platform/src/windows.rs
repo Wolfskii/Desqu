@@ -980,6 +980,12 @@ unsafe fn has_files(data: &IDataObject) -> bool {
     data.QueryGetData(&format) == S_OK
 }
 
+/// The effect to answer with: a link where the source allows one, else a copy (Steam allows only copy and move;
+/// an answer the source does not allow shows as "not allowed").
+fn game_effect(allowed: DROPEFFECT) -> DROPEFFECT {
+    [DROPEFFECT_LINK, DROPEFFECT_COPY, DROPEFFECT_MOVE].into_iter().find(|e| allowed.0 & e.0 != 0).unwrap_or(DROPEFFECT_COPY)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Taking {
     /// Files, or something that is not ours: GPUI's own handler gets it.
@@ -1006,8 +1012,17 @@ impl IDropTarget_Impl for GameTarget_Impl {
         // SAFETY: OLE passes valid pointers; the data object lives for the call.
         unsafe {
             let games = match data.as_ref() {
-                Some(d) if !has_files(d) => drag_text(d).map(|t| vials_core::steam::games_in_text(&t)).unwrap_or_default(),
-                _ => Vec::new(),
+                Some(d) if !has_files(d) => {
+                    let text = drag_text(d);
+                    let games = text.as_deref().map(vials_core::steam::games_in_text).unwrap_or_default();
+                    eprintln!("drag over a vial: text {:?}, {} game(s)", text.as_deref().map(|t| t.chars().take(120).collect::<String>()), games.len());
+                    games
+                }
+                Some(_) => Vec::new(),
+                None => {
+                    eprintln!("drag over a vial without data");
+                    Vec::new()
+                }
             };
             if games.is_empty() {
                 self.taking.set(Taking::Inner);
@@ -1015,7 +1030,7 @@ impl IDropTarget_Impl for GameTarget_Impl {
             }
             self.taking.set(Taking::Games);
             *self.games.borrow_mut() = games;
-            *effect = DROPEFFECT_LINK;
+            *effect = game_effect(*effect);
             if let (Some(helper), Some(data)) = (&self.helper, data.as_ref()) {
                 let _ = helper.DragEnter(self.hwnd, data, &POINT { x: pt.x, y: pt.y }, *effect);
             }
@@ -1029,7 +1044,7 @@ impl IDropTarget_Impl for GameTarget_Impl {
             if self.taking.get() == Taking::Inner {
                 return self.inner.DragOver(keys, *pt, effect);
             }
-            *effect = DROPEFFECT_LINK;
+            *effect = game_effect(*effect);
             if let Some(helper) = &self.helper {
                 let _ = helper.DragOver(&POINT { x: pt.x, y: pt.y }, *effect);
             }
@@ -1057,7 +1072,7 @@ impl IDropTarget_Impl for GameTarget_Impl {
             if self.taking.replace(Taking::Inner) == Taking::Inner {
                 return self.inner.Drop(data.as_ref(), keys, *pt, effect);
             }
-            *effect = DROPEFFECT_LINK;
+            *effect = game_effect(*effect);
             if let (Some(helper), Some(data)) = (&self.helper, data.as_ref()) {
                 let _ = helper.Drop(data, &POINT { x: pt.x, y: pt.y }, *effect);
             }
@@ -1078,12 +1093,17 @@ pub fn accept_steam_games(hwnd: isize, on_drop: Box<dyn Fn(Vec<DroppedGame>)>) {
         let hwnd = HWND(hwnd as *mut std::ffi::c_void);
         let raw = GetPropW(hwnd, ::windows::core::w!("OleDropTargetInterface"));
         if raw.is_invalid() {
+            eprintln!("Steam drops: the window {hwnd:?} has no drop target yet");
             return;
         }
-        let Some(inner) = IDropTarget::from_raw_borrowed(&raw.0).cloned() else { return };
+        let Some(inner) = IDropTarget::from_raw_borrowed(&raw.0).cloned() else {
+            eprintln!("Steam drops: the drop target of {hwnd:?} could not be read");
+            return;
+        };
         let helper = CoCreateInstance::<_, IDropTargetHelper>(&DRAG_DROP_HELPER, None, CLSCTX_INPROC_SERVER).ok();
         let target: IDropTarget = GameTarget { hwnd, inner, helper, on_drop, taking: std::cell::Cell::new(Taking::Inner), games: Default::default() }.into();
-        let _ = RevokeDragDrop(hwnd);
-        let _ = RegisterDragDrop(hwnd, &target);
+        let revoked = RevokeDragDrop(hwnd);
+        let registered = RegisterDragDrop(hwnd, &target);
+        eprintln!("Steam drops: window {hwnd:?} revoke {revoked:?} register {registered:?}");
     }
 }

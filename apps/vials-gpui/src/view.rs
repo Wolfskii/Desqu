@@ -143,6 +143,12 @@ pub struct VialView {
     icons_requested: HashSet<String>,
     /// Games are drawn as box art; what each item turned out to be (a Steam game and its cover, or not).
     covers: bool,
+    /// How covers are drawn here (this vial's choice, else the setting), and the box pictures made so far
+    /// (`None`: it could not be made), with the covers whose box is being made.
+    cover_style: vials_core::model::CoverStyle,
+    boxes: RefCell<HashMap<PathBuf, Option<PathBuf>>>,
+    boxes_wanted: RefCell<HashSet<PathBuf>>,
+    boxes_pending: HashSet<PathBuf>,
     /// The scrolling of the grid, a drag on the scrollbar's thumb (where in the thumb it was grabbed), and the
     /// scroll range last drawn (the bar follows it).
     scroll: gpui::ScrollHandle,
@@ -335,6 +341,9 @@ impl VialView {
         }
         // Games dragged out of Steam's library: GPUI only understands files, so the window takes them itself.
         if live.is_some() {
+            if win::hwnd(window).is_none() {
+                eprintln!("Steam drops: no window handle yet for {name}");
+            }
             if let Some(hwnd) = win::hwnd(window) {
                 let async_cx = cx.to_async();
                 let weak = cx.weak_entity();
@@ -360,6 +369,13 @@ impl VialView {
             icons_requested: HashSet::new(),
             // Box art is read now, not only after a change: a vial that was a Steam vial when Vials last ran still is.
             covers: live.as_ref().and_then(|l| l.engine.vials().into_iter().find(|v| v.id == l.vial_id)).is_some_and(|v| v.covers),
+            cover_style: live.as_ref().map(|l| {
+                let config = l.engine.config();
+                config.vials.iter().find(|v| v.id == l.vial_id).and_then(|v| v.cover_style).unwrap_or(config.cover_style)
+            }).unwrap_or_default(),
+            boxes: RefCell::new(HashMap::new()),
+            boxes_wanted: RefCell::new(HashSet::new()),
+            boxes_pending: HashSet::new(),
             scroll: gpui::ScrollHandle::new(),
             thumb_grab: None,
             last_scroll_max: 0.0,
@@ -647,6 +663,7 @@ impl VialView {
                 self.cover_cache.borrow_mut().clear();
             }
             let config = live.engine.config();
+            self.cover_style = vial.cover_style.unwrap_or(config.cover_style);
             self.privacy_mask = config.privacy_mask;
             self.apply_capture(config.hide_from_capture);
             let vials = live.engine.vials();
@@ -1102,6 +1119,13 @@ impl VialView {
             let on = !vial.covers;
             move |v| v.covers = on
         })));
+        if vial.covers {
+            use vials_core::model::CoverStyle;
+            entries.push(MenuEntry::separator());
+            for (label, style) in [("Covers as in Settings", None), ("Covers as tilted boxes", Some(CoverStyle::Box)), ("Covers flat", Some(CoverStyle::Flat))] {
+                entries.push(entry(label.to_string(), vial.cover_style == style, Box::new(move |v| v.cover_style = style)));
+            }
+        }
         menu::open(cx, at, entries);
     }
 
@@ -1949,20 +1973,36 @@ impl Render for VialView {
                         Some((app, cover, title)) => {
                             let installed = self.is_installed(*app);
                             let name = title.clone().map_or_else(|| item.name.clone(), SharedString::from);
+                            let cover_h = (cover_w * 1.5).round();
+                            // The box picture, once it has been made (until then the flat cover).
+                            let boxed = match (self.cover_style, cover) {
+                                (vials_core::model::CoverStyle::Box, Some(path)) => match self.boxes.borrow().get(path) {
+                                    Some(made) => made.clone(),
+                                    None => {
+                                        self.boxes_wanted.borrow_mut().insert(path.clone());
+                                        None
+                                    }
+                                },
+                                _ => None,
+                            };
                             let frame = div()
                                 .w(px(cover_w))
-                                .h(px((cover_w * 1.5).round()))
-                                .rounded(px(8.))
+                                .h(px(cover_h))
+                                .rounded(px(6.))
                                 .overflow_hidden()
-                                .border_1()
-                                .border_color(rgba(0xffffff26))
                                 .shadow_md()
                                 .bg(rgba(t.placeholder))
                                 .when(!installed, |d| d.opacity(0.55));
-                            match cover {
-                                Some(path) => frame.child(img(path.clone()).w(px(cover_w)).h(px((cover_w * 1.5).round())).object_fit(gpui::ObjectFit::Cover)).into_any_element(),
+                            match (boxed, cover) {
+                                (Some(boxed), _) => div()
+                                    .w(px(cover_w))
+                                    .h(px(cover_h))
+                                    .when(!installed, |d| d.opacity(0.55))
+                                    .child(img(boxed).w(px(cover_w)).h(px(cover_h)).object_fit(gpui::ObjectFit::Contain))
+                                    .into_any_element(),
+                                (None, Some(path)) => frame.child(img(path.clone()).w(px(cover_w)).h(px((cover_w * 1.5).round())).object_fit(gpui::ObjectFit::Cover)).into_any_element(),
                                 // No art cached by Steam: the name on a tile.
-                                None => frame
+                                (None, None) => frame
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -2001,6 +2041,22 @@ impl Render for VialView {
                     })
             }));
 
+        // Covers drawn as boxes whose picture is not made yet: made off the UI thread, then drawn.
+        let wanted: Vec<PathBuf> = self.boxes_wanted.borrow_mut().drain().filter(|p| !self.boxes_pending.contains(p)).collect();
+        if !wanted.is_empty() {
+            self.boxes_pending.extend(wanted.iter().cloned());
+            cx.spawn(async move |this, cx| {
+                let made = cx.background_executor().spawn(async move { wanted.into_iter().map(|p| { let b = crate::boxart::cached(&p); (p, b) }).collect::<Vec<_>>() }).await;
+                let _ = this.update(cx, |view, cx| {
+                    for (cover, boxed) in made {
+                        view.boxes_pending.remove(&cover);
+                        view.boxes.borrow_mut().insert(cover, boxed);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         // A thin scrollbar on the right when the items do not all fit, in the vial's own colours.
         let max_now = f32::from(self.scroll.max_offset().height);
         self.last_scroll_max = max_now;

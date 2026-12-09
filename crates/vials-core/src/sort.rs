@@ -150,6 +150,7 @@ mod tests {
             title_center: false,
             steam: None,
             covers: false,
+            cover_style: None,
             source: None,
             tab_host: None,
         };
