@@ -284,6 +284,19 @@ pub fn keep_under_apps(hwnd: HWND) {
     }
 }
 
+/// [`keep_under_apps`] now and again a moment later: Windows finishes raising an activated window after the
+/// click that did it, so the first call alone can be undone.
+pub fn keep_under_apps_soon(hwnd: HWND) {
+    keep_under_apps(hwnd);
+    let raw = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        for ms in [30u64, 70, 150, 300, 600] {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            keep_under_apps(HWND(raw as *mut std::ffi::c_void));
+        }
+    });
+}
+
 /// Back to a window that never takes focus, below every app's window but on top of the other vials
 /// (it is the vial used last).
 pub fn release_keyboard(hwnd: HWND) {

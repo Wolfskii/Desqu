@@ -269,7 +269,7 @@ impl VialView {
                 if let Some(hwnd) = win::hwnd(window) {
                     if window.is_window_active() {
                         // Windows raised the activated window above the apps; a vial is part of the desktop.
-                        win::keep_under_apps(hwnd);
+                        win::keep_under_apps_soon(hwnd);
                     } else {
                         win::release_keyboard(hwnd);
                     }
@@ -773,7 +773,7 @@ impl VialView {
         }
         window.activate_window();
         if let Some(hwnd) = win::hwnd(window) {
-            win::keep_under_apps(hwnd);
+            win::keep_under_apps_soon(hwnd);
         }
         window.focus(&self.focus);
     }
