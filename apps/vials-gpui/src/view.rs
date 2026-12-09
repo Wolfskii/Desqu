@@ -149,6 +149,10 @@ pub struct VialView {
     boxes: RefCell<HashMap<PathBuf, Option<PathBuf>>>,
     boxes_wanted: RefCell<HashSet<PathBuf>>,
     boxes_pending: HashSet<PathBuf>,
+    /// The rest of each box's turn toward the viewer (`boxart::TURNS` after the first), once made.
+    turns: HashMap<PathBuf, Vec<PathBuf>>,
+    /// Game covers the pointer is over (or just left), lifting or settling back: by item id.
+    lifts: HashMap<String, Lift>,
     /// The scrolling of the grid, a drag on the scrollbar's thumb (where in the thumb it was grabbed), and the
     /// scroll range last drawn (the bar follows it).
     scroll: gpui::ScrollHandle,
@@ -247,12 +251,49 @@ fn shorten(text: &SharedString, max: usize) -> SharedString {
 /// A Steam game (its id) and the cover Steam has cached for it.
 type GameCover = (u32, Option<PathBuf>, Option<String>);
 
+/// How long a game cover takes to lift when the pointer comes over it (and to settle back).
+const LIFT_SECONDS: f32 = 0.2;
+
+/// A game cover rising toward the viewer or settling back: how far it was when it last changed direction, and when.
+#[derive(Clone, Copy)]
+struct Lift {
+    rising: bool,
+    from: f32,
+    at: std::time::Instant,
+}
+
+impl Lift {
+    /// How far up it is (0 resting, 1 lifted), eased at both ends.
+    fn amount(&self, now: std::time::Instant) -> f32 {
+        let p = self.linear(now);
+        p * p * (3.0 - 2.0 * p)
+    }
+
+    fn linear(&self, now: std::time::Instant) -> f32 {
+        let step = now.saturating_duration_since(self.at).as_secs_f32() / LIFT_SECONDS;
+        if self.rising { (self.from + step).min(1.0) } else { (self.from - step).max(0.0) }
+    }
+
+    fn settled(&self, now: std::time::Instant) -> bool {
+        let p = self.linear(now);
+        if self.rising { p >= 1.0 } else { p <= 0.0 }
+    }
+}
+
 /// What the box art of a Steam game shortcut is drawn at: the width, from the icon size of the vial.
 fn cover_width(icon_px: f32) -> f32 {
     (icon_px * 2.4).clamp(70.0, 130.0).round()
 }
 
 impl VialView {
+    /// The pointer came over a game cover or left it: it starts lifting or settling from wherever it is.
+    fn set_lift(&mut self, id: &str, over: bool, cx: &mut Context<Self>) {
+        let now = std::time::Instant::now();
+        let from = self.lifts.get(id).map_or(0.0, |l| l.linear(now));
+        self.lifts.insert(id.to_string(), Lift { rising: over, from, at: now });
+        cx.notify();
+    }
+
     /// The Steam game an item is and its cover (`None`: not a game, so an ordinary icon); looked up once per item.
     fn game_of(&self, id: &str) -> Option<GameCover> {
         if let Some(known) = self.cover_cache.borrow().get(id) {
@@ -376,6 +417,8 @@ impl VialView {
             boxes: RefCell::new(HashMap::new()),
             boxes_wanted: RefCell::new(HashSet::new()),
             boxes_pending: HashSet::new(),
+            turns: HashMap::new(),
+            lifts: HashMap::new(),
             scroll: gpui::ScrollHandle::new(),
             thumb_grab: None,
             last_scroll_max: 0.0,
@@ -1733,6 +1776,12 @@ impl Render for VialView {
             self.refetch_icons(cx);
         }
         let t = self.theme;
+        // Lifting game covers move on every frame until they are up (or back down).
+        let now = std::time::Instant::now();
+        self.lifts.retain(|_, l| l.rising || !l.settled(now));
+        if self.lifts.values().any(|l| !l.settled(now)) {
+            window.request_animation_frame();
+        }
         // A chevron drawn as two strokes (up when open, down when collapsed) on a soft round button, centred
         // in the title bar.
         let down = self.shown_collapsed();
@@ -1908,6 +1957,7 @@ impl Render for VialView {
             .children(self.items.iter().enumerate().map(|(i, item)| {
                 let is_selected = selected.contains(&i);
                 let id = item.id.clone();
+                let lift_id = item.id.clone();
                 let masked = self.masked();
                 let game = if self.covers && !masked { self.game_of(&item.id) } else { None };
                 let cover_w = cover_width(icon_px);
@@ -1931,7 +1981,9 @@ impl Render for VialView {
                     .border_1()
                     .border_color(rgba(0x00000000))
                     .when(is_selected, move |d| d.bg(rgba(t.selected)).border_color(rgba(t.selected_border)))
-                    .when(!is_selected, move |d| d.hover(move |s| s.bg(rgba(t.hover)).border_color(rgba(t.hover_border))))
+                    // A game cover lifts instead of getting a hover background.
+                    .when(!is_selected && game.is_none(), move |d| d.hover(move |s| s.bg(rgba(t.hover)).border_color(rgba(t.hover_border))))
+                    .when(game.is_some(), |d| d.on_hover(cx.listener(move |this, over: &bool, _, cx| this.set_lift(&lift_id, *over, cx))))
                     .when(item.missing, |d| d.opacity(0.5))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1985,24 +2037,31 @@ impl Render for VialView {
                                 },
                                 _ => None,
                             };
-                            let frame = div()
-                                .w(px(cover_w))
-                                .h(px(cover_h))
-                                .rounded(px(6.))
-                                .overflow_hidden()
-                                .shadow_md()
-                                .bg(rgba(t.placeholder))
-                                .when(!installed, |d| d.opacity(0.55));
-                            match (boxed, cover) {
-                                (Some(boxed), _) => div()
-                                    .w(px(cover_w))
-                                    .h(px(cover_h))
-                                    .when(!installed, |d| d.opacity(0.55))
-                                    .child(img(boxed).w(px(cover_w)).h(px(cover_h)).object_fit(gpui::ObjectFit::Contain))
-                                    .into_any_element(),
-                                (None, Some(path)) => frame.child(img(path.clone()).w(px(cover_w)).h(px((cover_w * 1.5).round())).object_fit(gpui::ObjectFit::Cover)).into_any_element(),
+                            // Under the pointer the cover lifts a little, and a box turns toward the viewer: drawn
+                            // larger in a slot of the resting size, so nothing around it moves.
+                            let lift = self.lifts.get(&item.id).map_or(0.0, |l| l.amount(now));
+                            let grow = 1.0 + lift * if boxed.is_some() { 0.08 } else { 0.06 };
+                            let (w, h) = (cover_w * grow, cover_h * grow);
+                            let frame = div().size_full().rounded(px(6.)).overflow_hidden().shadow_md().bg(rgba(t.placeholder));
+                            let picture = match (boxed, cover) {
+                                (Some(base), Some(path)) => {
+                                    // The turn is a row of pictures: show the one at this point of it, fading into the next.
+                                    let frames: Vec<PathBuf> = std::iter::once(base).chain(self.turns.get(path).into_iter().flatten().cloned()).collect();
+                                    let at = lift * (frames.len() - 1) as f32;
+                                    let near = (at.floor() as usize).min(frames.len() - 1);
+                                    div()
+                                        .size_full()
+                                        .relative()
+                                        .children(frames.into_iter().enumerate().map(|(k, picture)| {
+                                            // The others stay drawn, see-through, so they are loaded before they are needed.
+                                            let opacity = if k == near { 1.0 } else if k == near + 1 { at - near as f32 } else { 0.0 };
+                                            img(picture).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Contain).opacity(opacity)
+                                        }))
+                                        .into_any_element()
+                                }
+                                (_, Some(path)) => frame.child(img(path.clone()).size_full().object_fit(gpui::ObjectFit::Cover)).into_any_element(),
                                 // No art cached by Steam: the name on a tile.
-                                (None, None) => frame
+                                (_, None) => frame
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -2013,7 +2072,14 @@ impl Render for VialView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(name)
                                     .into_any_element(),
-                            }
+                            };
+                            div()
+                                .relative()
+                                .w(px(cover_w))
+                                .h(px(cover_h))
+                                .when(!installed, |d| d.opacity(0.55))
+                                .child(div().absolute().left(px((cover_w - w) / 2.0)).top(px((cover_h - h) / 2.0 - 3.0 * lift)).w(px(w)).h(px(h)).child(picture))
+                                .into_any_element()
                         }
                         None => icon,
                     })
@@ -2046,12 +2112,22 @@ impl Render for VialView {
         if !wanted.is_empty() {
             self.boxes_pending.extend(wanted.iter().cloned());
             cx.spawn(async move |this, cx| {
-                let made = cx.background_executor().spawn(async move { wanted.into_iter().map(|p| { let b = crate::boxart::cached(&p); (p, b) }).collect::<Vec<_>>() }).await;
+                let made = cx.background_executor().spawn(async move { wanted.into_iter().map(|p| { let b = crate::boxart::cached(&p, 0); (p, b) }).collect::<Vec<_>>() }).await;
+                let turnable: Vec<PathBuf> = made.iter().filter(|(_, b)| b.is_some()).map(|(p, _)| p.clone()).collect();
                 let _ = this.update(cx, |view, cx| {
                     for (cover, boxed) in made {
                         view.boxes_pending.remove(&cover);
                         view.boxes.borrow_mut().insert(cover, boxed);
                     }
+                    cx.notify();
+                });
+                // Then the rest of each box's turn, which is only needed once the pointer comes over it.
+                let turns = cx
+                    .background_executor()
+                    .spawn(async move { turnable.into_iter().filter_map(|p| (1..crate::boxart::FRAMES).map(|f| crate::boxart::cached(&p, f)).collect::<Option<Vec<_>>>().map(|frames| (p, frames))).collect::<Vec<_>>() })
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    view.turns.extend(turns);
                     cx.notify();
                 });
             })

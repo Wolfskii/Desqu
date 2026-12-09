@@ -11,6 +11,8 @@ being released as the release notes and as the in-app update description.
   (filters Steam works out itself) are not offered.
 - Drag a game out of Steam's library onto a vial: it becomes a shortcut that starts the game, and the vial shows box art.
 - Any vial can show Steam game shortcuts as box art: Look... > Steam games as box art, then drag the games' shortcuts in.
+- Game covers are drawn as tilted boxes with a spine (or flat: Settings > Game covers, or per vial in Look...).
+  Under the pointer a cover lifts a little, and a box turns toward you.
 
 ## 0.9.1
 
