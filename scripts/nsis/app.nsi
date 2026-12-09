@@ -58,9 +58,23 @@ UninstPage instfiles
     Sleep 1500
 !macroend
 
+; A program the browser keeps running (the Screenbound Companion's host) cannot be overwritten, but Windows lets
+; it be renamed: move it out of the way and clean up after the next restart.
+!macro MoveAwayLocked id file
+  IfFileExists "$INSTDIR\${file}" 0 done_${id}
+  ClearErrors
+  Delete "$INSTDIR\${file}"
+  IfErrors 0 done_${id}
+  Delete "$INSTDIR\${file}.old"
+  Rename "$INSTDIR\${file}" "$INSTDIR\${file}.old"
+  Delete /REBOOTOK "$INSTDIR\${file}.old"
+  done_${id}:
+!macroend
+
 Section "Install"
   SetOutPath "$INSTDIR"
   !insertmacro QuitRunningCopy
+  !insertmacro MoveAwayLocked host "desqu-browser-host.exe"
   File "${EXE}"
   ; Programs that travel with it (the Desqu shell carries its modules): /DEXE2=<path> /DEXEFILE2=<name>, up to 4.
   !ifdef EXE2
