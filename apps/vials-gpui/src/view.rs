@@ -151,8 +151,10 @@ pub struct VialView {
     boxes_pending: HashSet<PathBuf>,
     /// The rest of each box's turn toward the viewer (`boxart::TURNS` after the first), once made.
     turns: HashMap<PathBuf, Vec<PathBuf>>,
-    /// Game covers the pointer is over (or just left), lifting or settling back: by item id.
+    /// Game covers that are up (under the pointer or selected) or settling back: by item id. And the game the
+    /// pointer is over.
     lifts: HashMap<String, Lift>,
+    pointer_on: Option<String>,
     /// The scrolling of the grid, a drag on the scrollbar's thumb (where in the thumb it was grabbed), and the
     /// scroll range last drawn (the bar follows it).
     scroll: gpui::ScrollHandle,
@@ -286,12 +288,31 @@ fn cover_width(icon_px: f32) -> f32 {
 }
 
 impl VialView {
-    /// The pointer came over a game cover or left it: it starts lifting or settling from wherever it is.
-    fn set_lift(&mut self, id: &str, over: bool, cx: &mut Context<Self>) {
-        let now = std::time::Instant::now();
-        let from = self.lifts.get(id).map_or(0.0, |l| l.linear(now));
-        self.lifts.insert(id.to_string(), Lift { rising: over, from, at: now });
+    /// The pointer came over a game cover or left it.
+    fn point_at_game(&mut self, id: &str, over: bool, cx: &mut Context<Self>) {
+        if over {
+            self.pointer_on = Some(id.to_string());
+        } else if self.pointer_on.as_deref() == Some(id) {
+            self.pointer_on = None;
+        }
         cx.notify();
+    }
+
+    /// Game covers go up while the pointer is over them or they are selected, and back down otherwise: each
+    /// starts from wherever it is. True while any is still moving.
+    fn move_lifts(&mut self, now: std::time::Instant) -> bool {
+        if self.covers && !self.masked() {
+            for (i, item) in self.items.iter().enumerate() {
+                let up = self.selected.contains(&i) || self.pointer_on.as_deref() == Some(item.id.as_str());
+                let lift = self.lifts.get(&item.id).copied();
+                if lift.map_or(up, |l| l.rising != up) && self.game_of(&item.id).is_some() {
+                    let from = lift.map_or(0.0, |l| l.linear(now));
+                    self.lifts.insert(item.id.clone(), Lift { rising: up, from, at: now });
+                }
+            }
+        }
+        self.lifts.retain(|_, l| l.rising || !l.settled(now));
+        self.lifts.values().any(|l| !l.settled(now))
     }
 
     /// The Steam game an item is and its cover (`None`: not a game, so an ordinary icon); looked up once per item.
@@ -419,6 +440,7 @@ impl VialView {
             boxes_pending: HashSet::new(),
             turns: HashMap::new(),
             lifts: HashMap::new(),
+            pointer_on: None,
             scroll: gpui::ScrollHandle::new(),
             thumb_grab: None,
             last_scroll_max: 0.0,
@@ -1778,8 +1800,7 @@ impl Render for VialView {
         let t = self.theme;
         // Lifting game covers move on every frame until they are up (or back down).
         let now = std::time::Instant::now();
-        self.lifts.retain(|_, l| l.rising || !l.settled(now));
-        if self.lifts.values().any(|l| !l.settled(now)) {
+        if self.move_lifts(now) {
             window.request_animation_frame();
         }
         // A chevron drawn as two strokes (up when open, down when collapsed) on a soft round button, centred
@@ -1980,10 +2001,11 @@ impl Render for VialView {
                     .rounded(px(6.))
                     .border_1()
                     .border_color(rgba(0x00000000))
-                    .when(is_selected, move |d| d.bg(rgba(t.selected)).border_color(rgba(t.selected_border)))
+                    // A game shows being selected on its cover, not with a box around it.
+                    .when(is_selected && game.is_none(), move |d| d.bg(rgba(t.selected)).border_color(rgba(t.selected_border)))
                     // A game cover lifts instead of getting a hover background.
                     .when(!is_selected && game.is_none(), move |d| d.hover(move |s| s.bg(rgba(t.hover)).border_color(rgba(t.hover_border))))
-                    .when(game.is_some(), |d| d.on_hover(cx.listener(move |this, over: &bool, _, cx| this.set_lift(&lift_id, *over, cx))))
+                    .when(game.is_some(), |d| d.on_hover(cx.listener(move |this, over: &bool, _, cx| this.point_at_game(&lift_id, *over, cx))))
                     .when(item.missing, |d| d.opacity(0.5))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -2042,6 +2064,9 @@ impl Render for VialView {
                             let lift = self.lifts.get(&item.id).map_or(0.0, |l| l.amount(now));
                             let grow = 1.0 + lift * if boxed.is_some() { 0.08 } else { 0.06 };
                             let (w, h) = (cover_w * grow, cover_h * grow);
+                            // Where the cover itself is within its picture (a box has its spine and shadow around it).
+                            let is_box = boxed.is_some();
+                            let (inset_x, inset_y) = if is_box { (0.11 * w, 0.09 * h) } else { (0.0, 0.0) };
                             let frame = div().size_full().rounded(px(6.)).overflow_hidden().shadow_md().bg(rgba(t.placeholder));
                             let picture = match (boxed, cover) {
                                 (Some(base), Some(path)) => {
@@ -2073,12 +2098,45 @@ impl Render for VialView {
                                     .child(name)
                                     .into_any_element(),
                             };
+                            // Selected: a glow in the accent colour around the cover.
+                            let glow = (t.selected_border & 0xffffff00) | 0xe0;
+                            let halo = div().absolute().left(px(inset_x)).right(px(inset_x * 0.8)).top(px(inset_y)).bottom(px(inset_y)).rounded(px(8.)).shadow(vec![gpui::BoxShadow {
+                                color: rgba(glow).into(),
+                                offset: gpui::point(px(0.), px(0.)),
+                                blur_radius: px(16.),
+                                spread_radius: px(3.),
+                            }]);
+                            // Not installed: a small download mark in the corner (the cover keeps its colours).
+                            let badge = div()
+                                .absolute()
+                                .right(px(inset_x + 5.0))
+                                .bottom(px(inset_y + 5.0))
+                                .size(px(18.))
+                                .rounded_full()
+                                .bg(rgba(0x000000b8))
+                                .border_1()
+                                .border_color(rgba(0xffffff50))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(11.))
+                                .text_color(rgba(0xffffffff))
+                                .child("\u{2193}");
                             div()
                                 .relative()
                                 .w(px(cover_w))
                                 .h(px(cover_h))
-                                .when(!installed, |d| d.opacity(0.55))
-                                .child(div().absolute().left(px((cover_w - w) / 2.0)).top(px((cover_h - h) / 2.0 - 3.0 * lift)).w(px(w)).h(px(h)).child(picture))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left(px((cover_w - w) / 2.0))
+                                        .top(px((cover_h - h) / 2.0 - 3.0 * lift))
+                                        .w(px(w))
+                                        .h(px(h))
+                                        .when(is_selected, |d| d.child(halo))
+                                        .child(picture)
+                                        .when(!installed, |d| d.child(badge)),
+                                )
                                 .into_any_element()
                         }
                         None => icon,

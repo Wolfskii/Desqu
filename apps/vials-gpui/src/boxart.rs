@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use image::{imageops, Rgba, RgbaImage};
 
 /// Changes when the look of the boxes changes, so old pictures in the cache are not used.
-const LOOK: u32 = 3;
+const LOOK: u32 = 4;
 /// How far the box is turned, in degrees: as it stands on the shelf first, then step by step toward the viewer.
 /// The vial fades from one to the next while the pointer is over a box. All are drawn on one canvas, so they line up.
 pub const TURNS: [f32; 5] = [18.0, 14.0, 10.0, 6.0, 2.0];
@@ -113,6 +113,13 @@ fn sample(img: &RgbaImage, x: f32, y: f32) -> [f32; 4] {
     out
 }
 
+/// A colour a little more saturated and brighter: printed box art is punchier than the dark key art Steam keeps.
+fn vivid(c: [f32; 4]) -> [f32; 4] {
+    let grey = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    let lift = |x: f32| ((grey + (x - grey) * 1.18) * 1.06).clamp(0.0, 255.0);
+    [lift(c[0]), lift(c[1]), lift(c[2]), c[3]]
+}
+
 /// Where a point of the box (x across the front, y down, z into the picture; the front is 1 wide) lands on the
 /// screen, after the box is turned and seen from the eye.
 fn project(p: (f32, f32, f32), height: f32, turn: f32) -> Point2 {
@@ -161,9 +168,9 @@ pub fn render(cover: &RgbaImage, frame: usize) -> RgbaImage {
                     let p = (px as f32 + (sx as f32 + 0.5) / n, py as f32 + (sy as f32 + 0.5) / n);
                     let (u, v) = front.back(p);
                     let colour = if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) {
-                        let c = sample(cover, u * cw, v * ch);
-                        // Light from the upper left: a touch darker toward the far edge, a soft sheen across.
-                        let shade = 1.0 - 0.14 * u - 0.05 * v;
+                        let c = vivid(sample(cover, u * cw, v * ch));
+                        // Light from the upper left: barely darker toward the far edge, a soft sheen across.
+                        let shade = 1.0 - 0.06 * u - 0.02 * v;
                         let band = (u * 0.9 + v * 0.35) - 0.42;
                         let sheen = 26.0 * (-band * band / 0.012).exp();
                         // The near edge of the box catches the light.
@@ -173,8 +180,8 @@ pub fn render(cover: &RgbaImage, frame: usize) -> RgbaImage {
                         let (u, v) = spine.back(p);
                         if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) {
                             // The spine shows the cover's left edge, squeezed and in shadow.
-                            let c = sample(cover, u * strip, v * ch);
-                            let shade = 0.48 + 0.12 * u;
+                            let c = vivid(sample(cover, u * strip, v * ch));
+                            let shade = 0.58 + 0.12 * u;
                             Some([c[0] * shade, c[1] * shade, c[2] * shade, 255.0])
                         } else {
                             None
