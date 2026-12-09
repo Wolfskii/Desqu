@@ -308,6 +308,43 @@ pub fn app_id_of_url(url: &str) -> Option<u32> {
     None
 }
 
+/// A game dragged out of Steam's library: its id and, when the drag said it, its title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DroppedGame {
+    pub app: u32,
+    pub name: Option<String>,
+}
+
+/// The games named in the text of a drag out of Steam: a line per game, `Title: https://store.steampowered.com/app/<id>`
+/// (or just the link, or a `steam://` link).
+pub fn games_in_text(text: &str) -> Vec<DroppedGame> {
+    let mut out: Vec<DroppedGame> = Vec::new();
+    for line in text.lines() {
+        let Some(app) = app_id_of_url(line) else { continue };
+        let name = ["https://", "http://", "steam://"].iter().filter_map(|m| line.find(m)).min().map(|i| line[..i].trim().trim_end_matches(':').trim().to_string()).filter(|n| !n.is_empty());
+        if !out.iter().any(|g| g.app == app) {
+            out.push(DroppedGame { app, name });
+        }
+    }
+    out
+}
+
+/// Writes the shortcut of a game into `dir` (named after the game) and gives its path. The title comes from
+/// Steam's own data when it knows the game, else from the drag.
+pub fn write_shortcut(dir: &Path, game: &DroppedGame) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let known = root().and_then(|r| app_infos(r, &HashSet::from([game.app])).remove(&game.app)).and_then(|i| i.name);
+    let name = known.or_else(|| game.name.clone()).unwrap_or_else(|| format!("Steam game {}", game.app));
+    let path = dir.join(format!("{}.url", crate::clip::file_safe(&name)));
+    std::fs::write(&path, format!("[InternetShortcut]\r\nURL=steam://rungameid/{}\r\nDesquName={name}\r\n", game.app))?;
+    Ok(path)
+}
+
+/// Where the shortcuts of games dropped into a vial are kept.
+pub fn dropped_folder() -> PathBuf {
+    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join("io.github.wolfskii.vials").join("steam-dropped")
+}
+
 /// The Steam game an Internet Shortcut file (`.url`) is for.
 pub fn app_id_of_file(path: &Path) -> Option<u32> {
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("url")) {
@@ -489,6 +526,17 @@ mod tests {
         assert_eq!(found[&570], AppInfo { name: Some("Dota 2".into()), kind: Some("Game".into()) });
         assert_eq!(found[&228_980].kind.as_deref(), Some("Tool"));
         assert!(parse_appinfo(b"not a steam file at all", &HashSet::from([1])).is_empty());
+    }
+
+    #[test]
+    fn a_drag_out_of_steams_library_names_its_games() {
+        let one = games_in_text("ARC Raiders: https://store.steampowered.com/app/1808500");
+        assert_eq!(one, vec![DroppedGame { app: 1_808_500, name: Some("ARC Raiders".into()) }]);
+        let many = games_in_text("Age of Empires II: Definitive Edition: https://store.steampowered.com/app/813780\r\nhttps://store.steampowered.com/app/105600\r\nnothing here\r\nhttps://store.steampowered.com/app/105600");
+        assert_eq!(many.len(), 2, "each game once");
+        assert_eq!(many[0].name.as_deref(), Some("Age of Empires II: Definitive Edition"));
+        assert_eq!(many[1], DroppedGame { app: 105_600, name: None });
+        assert!(games_in_text("just some words https://example.com").is_empty());
     }
 
     #[test]

@@ -157,6 +157,24 @@ impl Engine {
         self.apply(|cfg| ids.iter().fold(false, |changed, id| cfg.assign(id, Some(vial_id)) | changed))
     }
 
+    /// Puts files that are not on the desktop (the shortcuts of Steam games dropped from Steam's library) into a
+    /// vial, which then shows its games as box art.
+    pub fn add_games(&self, vial_id: &str, paths: &[String]) -> bool {
+        if self.is_locked(vial_id) {
+            return false;
+        }
+        self.apply(|cfg| {
+            let mut changed = paths.iter().fold(false, |changed, p| cfg.assign(p, Some(vial_id)) | changed);
+            if let Some(v) = cfg.vials.iter_mut().find(|v| v.id == vial_id) {
+                if !v.covers {
+                    v.covers = true;
+                    changed = true;
+                }
+            }
+            changed
+        })
+    }
+
     /// A new vial in `rect` holding the desktop items `ids` (those that really are on the desktop).
     pub fn create_vial_with(&self, rect: PixelRect, ids: &[String]) -> Option<String> {
         let vial = self.create_vial(rect)?;

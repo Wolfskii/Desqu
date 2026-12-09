@@ -9,6 +9,7 @@ being released as the release notes and as the in-app update description.
   (the cover Steam has cached for each game). Double-click starts the game; games you do not have installed are
   dimmed. The vial follows Steam: new games and changed collections appear by themselves. Dynamic collections
   (filters Steam works out itself) are not offered.
+- Drag a game out of Steam's library onto a vial: it becomes a shortcut that starts the game, and the vial shows box art.
 - Any vial can show Steam game shortcuts as box art: Look... > Steam games as box art, then drag the games' shortcuts in.
 
 ## 0.9.1

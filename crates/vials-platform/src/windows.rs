@@ -944,3 +944,146 @@ impl Drop for IconsWatcher {
         }
     }
 }
+
+
+// --------------------------------------------------- dropping a Steam game (a link) onto a window
+
+use ::windows::Win32::System::Com::{FORMATETC, DVASPECT_CONTENT, TYMED_HGLOBAL};
+use ::windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+use ::windows::Win32::System::Ole::{ReleaseStgMedium, CF_HDROP, CF_UNICODETEXT};
+
+/// A game dragged out of Steam's library.
+pub use vials_core::steam::DroppedGame;
+
+/// The text of a drag, or `None` when the data object has none.
+unsafe fn drag_text(data: &IDataObject) -> Option<String> {
+    let format = FORMATETC { cfFormat: CF_UNICODETEXT.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as _ };
+    let mut medium = data.GetData(&format).ok()?;
+    let ptr = GlobalLock(medium.u.hGlobal) as *const u16;
+    let text = if ptr.is_null() {
+        None
+    } else {
+        let mut len = 0usize;
+        while *ptr.add(len) != 0 && len < 100_000 {
+            len += 1;
+        }
+        Some(String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len)))
+    };
+    let _ = GlobalUnlock(medium.u.hGlobal);
+    ReleaseStgMedium(&mut medium);
+    text
+}
+
+/// Whether the data object carries real files (what GPUI's own handler understands).
+unsafe fn has_files(data: &IDataObject) -> bool {
+    let format = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as _ };
+    data.QueryGetData(&format) == S_OK
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Taking {
+    /// Files, or something that is not ours: GPUI's own handler gets it.
+    Inner,
+    /// Steam games: this handler takes them as links.
+    Games,
+}
+
+/// Wraps the drop target GPUI registered for a window. Files go to GPUI's handler untouched. A drag out of
+/// Steam's library (which carries the game as a link and text, never as a file, so GPUI answers "not
+/// allowed") is taken here as a link and handed to `on_drop` when it is let go.
+#[implement(IDropTarget)]
+struct GameTarget {
+    hwnd: HWND,
+    inner: IDropTarget,
+    helper: Option<IDropTargetHelper>,
+    on_drop: Box<dyn Fn(Vec<DroppedGame>)>,
+    taking: std::cell::Cell<Taking>,
+    games: std::cell::RefCell<Vec<DroppedGame>>,
+}
+
+impl IDropTarget_Impl for GameTarget_Impl {
+    fn DragEnter(&self, data: ::windows::core::Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> ::windows::core::Result<()> {
+        // SAFETY: OLE passes valid pointers; the data object lives for the call.
+        unsafe {
+            let games = match data.as_ref() {
+                Some(d) if !has_files(d) => drag_text(d).map(|t| vials_core::steam::games_in_text(&t)).unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            if games.is_empty() {
+                self.taking.set(Taking::Inner);
+                return self.inner.DragEnter(data.as_ref(), keys, *pt, effect);
+            }
+            self.taking.set(Taking::Games);
+            *self.games.borrow_mut() = games;
+            *effect = DROPEFFECT_LINK;
+            if let (Some(helper), Some(data)) = (&self.helper, data.as_ref()) {
+                let _ = helper.DragEnter(self.hwnd, data, &POINT { x: pt.x, y: pt.y }, *effect);
+            }
+        }
+        Ok(())
+    }
+
+    fn DragOver(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> ::windows::core::Result<()> {
+        // SAFETY: as in DragEnter.
+        unsafe {
+            if self.taking.get() == Taking::Inner {
+                return self.inner.DragOver(keys, *pt, effect);
+            }
+            *effect = DROPEFFECT_LINK;
+            if let Some(helper) = &self.helper {
+                let _ = helper.DragOver(&POINT { x: pt.x, y: pt.y }, *effect);
+            }
+        }
+        Ok(())
+    }
+
+    fn DragLeave(&self) -> ::windows::core::Result<()> {
+        // SAFETY: plain calls on the drag's thread.
+        unsafe {
+            if self.taking.replace(Taking::Inner) == Taking::Inner {
+                return self.inner.DragLeave();
+            }
+            self.games.borrow_mut().clear();
+            if let Some(helper) = &self.helper {
+                let _ = helper.DragLeave();
+            }
+        }
+        Ok(())
+    }
+
+    fn Drop(&self, data: ::windows::core::Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> ::windows::core::Result<()> {
+        // SAFETY: as in DragEnter.
+        unsafe {
+            if self.taking.replace(Taking::Inner) == Taking::Inner {
+                return self.inner.Drop(data.as_ref(), keys, *pt, effect);
+            }
+            *effect = DROPEFFECT_LINK;
+            if let (Some(helper), Some(data)) = (&self.helper, data.as_ref()) {
+                let _ = helper.Drop(data, &POINT { x: pt.x, y: pt.y }, *effect);
+            }
+        }
+        let games = std::mem::take(&mut *self.games.borrow_mut());
+        if !games.is_empty() {
+            (self.on_drop)(games);
+        }
+        Ok(())
+    }
+}
+
+/// Lets the window take games dragged out of Steam's library (see [`GameTarget`]). Call on the window's thread
+/// after GPUI has opened it. `on_drop` runs inside the drop: hand the work on, do not do it there.
+pub fn accept_steam_games(hwnd: isize, on_drop: Box<dyn Fn(Vec<DroppedGame>)>) {
+    // SAFETY: the window belongs to this thread; OLE keeps its registered target in this window property.
+    unsafe {
+        let hwnd = HWND(hwnd as *mut std::ffi::c_void);
+        let raw = GetPropW(hwnd, ::windows::core::w!("OleDropTargetInterface"));
+        if raw.is_invalid() {
+            return;
+        }
+        let Some(inner) = IDropTarget::from_raw_borrowed(&raw.0).cloned() else { return };
+        let helper = CoCreateInstance::<_, IDropTargetHelper>(&DRAG_DROP_HELPER, None, CLSCTX_INPROC_SERVER).ok();
+        let target: IDropTarget = GameTarget { hwnd, inner, helper, on_drop, taking: std::cell::Cell::new(Taking::Inner), games: Default::default() }.into();
+        let _ = RevokeDragDrop(hwnd);
+        let _ = RegisterDragDrop(hwnd, &target);
+    }
+}

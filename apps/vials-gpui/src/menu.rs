@@ -46,7 +46,6 @@ impl MenuEntry {
     }
 }
 
-const WIDTH: f32 = 220.0;
 const ROW: f32 = 28.0;
 const SEPARATOR: f32 = 9.0;
 const PAD: f32 = 6.0;
@@ -59,12 +58,20 @@ fn single(entries: &[MenuEntry]) -> bool {
     entries.len() == 1
 }
 
+/// A column for check marks is only there when some entry of the menu is checked.
+fn has_checks(entries: &[MenuEntry]) -> bool {
+    entries.iter().any(|e| e.checked)
+}
+
+/// As wide as the longest entry needs (an estimate of the text), never narrower than a small menu.
 fn width_of(entries: &[MenuEntry]) -> f32 {
     if single(entries) {
-        SINGLE_WIDTH
-    } else {
-        WIDTH
+        return SINGLE_WIDTH;
     }
+    let text = entries.iter().map(|e| e.label.chars().count()).max().unwrap_or(0) as f32 * 7.4;
+    let icon = if entries.iter().any(|e| e.icon.is_some()) { 26.0 } else { 0.0 };
+    let check = if has_checks(entries) { 22.0 } else { 0.0 };
+    (PAD * 2.0 + 16.0 + 8.0 + text + icon + check).clamp(170.0, 420.0)
 }
 
 fn height_of(entries: &[MenuEntry]) -> f32 {
@@ -97,6 +104,7 @@ struct MenuView {
 impl Render for MenuView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let single = single(&self.entries);
+        let checks = has_checks(&self.entries);
         let rows = self.entries.iter().enumerate().map(|(i, e)| {
             if e.label.is_empty() {
                 return div().h(px(SEPARATOR)).flex().items_center().child(div().h(px(1.)).w_full().bg(rgba(0xffffff30))).into_any_element();
@@ -113,7 +121,7 @@ impl Render for MenuView {
                 .rounded(px(6.))
                 .text_sm()
                 .when(single, |d| d.px_3().gap(px(10.)).font_weight(FontWeight::MEDIUM))
-                .when(!single, |d| d.px_2().gap_2().child(div().w(px(14.)).flex_none().text_xs().child(if e.checked { "\u{2713}" } else { "" })))
+                .when(!single, |d| d.px_2().gap_2().when(checks, |d| d.child(div().w(px(14.)).flex_none().text_xs().child(if e.checked { "\u{2713}" } else { "" }))))
                 .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(rgba(0xffffff2a))))
                 .when(!enabled, |d| d.opacity(0.45))
                 .when_some(e.icon, |d, icon| d.child(icon_element(icon)))

@@ -13,7 +13,7 @@ mod windows;
 pub use desqu_desktop::CutPasteWatcher;
 #[cfg(windows)]
 pub use self::windows::{send_to_bottom, watch_cut_paste, 
-    apply_mica, apps_use_light_theme, cursor_position, drag_items, mark_as_tool_window, round_corners, wallpaper, set_context_menu, show_item_menu, DragEnd, IconsWatcher, MouseEvent, MouseWatcher,
+    accept_steam_games, DroppedGame, apply_mica, apps_use_light_theme, cursor_position, drag_items, mark_as_tool_window, round_corners, wallpaper, set_context_menu, show_item_menu, DragEnd, IconsWatcher, MouseEvent, MouseWatcher,
 };
 
 #[cfg(not(windows))]

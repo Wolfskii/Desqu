@@ -323,6 +323,26 @@ impl VialView {
             })
             .detach();
         }
+        // Games dragged out of Steam's library: GPUI only understands files, so the window takes them itself.
+        if live.is_some() {
+            if let Some(hwnd) = win::hwnd(window) {
+                let async_cx = cx.to_async();
+                let weak = cx.weak_entity();
+                vials_platform::accept_steam_games(
+                    hwnd.0 as isize,
+                    Box::new(move |games| {
+                        // Inside the drop: only hand the games on.
+                        let (weak, mut cx) = (weak.clone(), async_cx.clone());
+                        async_cx
+                            .foreground_executor()
+                            .spawn(async move {
+                                let _ = weak.update(&mut cx, |view, cx| view.drop_games(games, cx));
+                            })
+                            .detach();
+                    }),
+                );
+            }
+        }
         let mut view = Self {
             name: name.to_string().into(),
             items: Vec::new(),
@@ -775,6 +795,10 @@ impl VialView {
     fn on_hover_change(&mut self, over: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.hovered = over;
         self.hover_gen += 1;
+        if self.last_scroll_max > 0.5 {
+            // The scrollbar comes and goes with the pointer.
+            cx.notify();
+        }
         if !over && self.incoming != 0 {
             self.incoming = 0;
             cx.notify();
@@ -852,6 +876,44 @@ impl VialView {
             let changed = cx.background_executor().spawn(async move { engine.drop_items(&vial_id, &paths) }).await;
             if changed {
                 let _ = this.update(cx, |view, cx| view.announce(cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Games dragged out of Steam's library were let go on the window: their shortcuts are written and put in the
+    /// vial (a portal gets them in its folder). Off the UI thread, like a file drop.
+    fn drop_games(&mut self, games: Vec<vials_platform::DroppedGame>, cx: &mut Context<Self>) {
+        self.incoming = 0;
+        cx.notify();
+        let Some(live) = &self.live else { return };
+        let (engine, vial_id) = (live.engine.clone(), self.content_id());
+        let portal_dir = self.portal.as_ref().map(|p| p.dir.clone());
+        // The list of recent files and the folders Vials keeps itself (a Steam collection) take nothing.
+        if portal_dir.as_ref().is_some_and(|d| d == Path::new(vials_core::portal::RECENT) || vials_core::steam::is_steam_folder(&d.to_string_lossy())) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let into_portal = portal_dir.clone();
+            let changed = cx
+                .background_executor()
+                .spawn(async move {
+                    let dir = portal_dir.unwrap_or_else(vials_core::steam::dropped_folder);
+                    let paths: Vec<String> = games.iter().filter_map(|g| vials_core::steam::write_shortcut(&dir, g).ok()).map(|p| p.to_string_lossy().into_owned()).collect();
+                    match into_portal {
+                        Some(_) => !paths.is_empty(),
+                        None => engine.add_games(&vial_id, &paths),
+                    }
+                })
+                .await;
+            if changed {
+                let _ = this.update(cx, |view, cx| {
+                    if view.portal.is_some() {
+                        view.refresh_portal(cx);
+                    } else {
+                        view.announce(cx);
+                    }
+                });
             }
         })
         .detach();
@@ -1632,17 +1694,36 @@ impl Render for VialView {
             self.refetch_icons(cx);
         }
         let t = self.theme;
+        // A chevron drawn as two strokes (up when open, down when collapsed) on a soft round button, centred
+        // in the title bar.
+        let down = self.shown_collapsed();
+        let stroke = rgba((t.text & 0xffffff00) | 0xcc);
+        let glyph = gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let c = bounds.center();
+                let (half_w, half_h) = (px(4.5), px(2.5));
+                let (far, near) = if down { (c.y - half_h, c.y + half_h) } else { (c.y + half_h, c.y - half_h) };
+                let mut path = gpui::PathBuilder::stroke(px(1.7));
+                path.move_to(gpui::point(c.x - half_w, far));
+                path.line_to(gpui::point(c.x, near));
+                path.line_to(gpui::point(c.x + half_w, far));
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, stroke);
+                }
+            },
+        )
+        .size(px(14.));
         let chevron = div()
             .id("collapse")
-            .w(px(30.))
+            .w(px(36.))
             .h_full()
+            .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .text_xs()
-            .hover(move |s| s.bg(rgba(t.hover)))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_collapsed(window, cx)))
-            .child(if self.shown_collapsed() { "v" } else { "^" });
+            .child(div().size(px(24.)).rounded(px(7.)).flex().items_center().justify_center().hover(move |s| s.bg(rgba(t.hover))).child(glyph));
 
         let title = match &self.editing {
             Some(text) => div()
@@ -1735,8 +1816,6 @@ impl Render for VialView {
 
         let selected = self.selected.clone();
         let bounds = self.bounds.clone();
-        let live = self.live.is_some();
-        let is_portal = self.portal.is_some();
         let icon_px = f32::from(self.icon_size);
         // Like a desktop cell: at least the desktop's spacing, wider for big icons.
         let item_w = (icon_px + 28.0).max(76.0);
@@ -1798,7 +1877,6 @@ impl Render for VialView {
                     Some(image) => img(image.clone()).size(px(icon_px)).object_fit(gpui::ObjectFit::Contain).into_any_element(),
                     None => div().size(px(icon_px)).rounded(px(6.)).bg(rgba(t.placeholder)).into_any_element(),
                 };
-                let remove_id = item.id.clone();
                 div()
                     .id(("item", i))
                     .group("item")
@@ -1900,27 +1978,6 @@ impl Render for VialView {
                         }
                         holder.child(label(name).relative())
                     })
-                    .when(live && !is_portal, |d| {
-                        d.child(
-                            div()
-                                .id(("remove", i))
-                                .absolute()
-                                .top_0()
-                                .right_0()
-                                .size(px(16.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(8.))
-                                .bg(rgba(0x000000aa))
-                                .text_xs()
-                                .invisible()
-                                .group_hover("item", |s| s.visible())
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.remove(&remove_id, cx)))
-                                .child("x"),
-                        )
-                    })
             }));
 
         // A thin scrollbar on the right when the items do not all fit, in the vial's own colours.
@@ -1935,7 +1992,9 @@ impl Render for VialView {
                 }
             });
         });
-        let bar = self.bar_geometry().map(|(_, _, thumb_top, thumb_h, _)| {
+        // Only while the pointer is over the vial (or the thumb is being dragged).
+        let show_bar = self.hovered || self.thumb_grab.is_some();
+        let bar = self.bar_geometry().filter(|_| show_bar).map(|(_, _, thumb_top, thumb_h, _)| {
             let base = t.text & 0xffffff00;
             let dragging = self.thumb_grab.is_some();
             div()
