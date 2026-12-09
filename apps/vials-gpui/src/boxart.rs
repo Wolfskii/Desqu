@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use image::{imageops, Rgba, RgbaImage};
 
 /// Changes when the look of the boxes changes, so old pictures in the cache are not used.
-const LOOK: u32 = 4;
+const LOOK: u32 = 5;
 /// How far the box is turned, in degrees: as it stands on the shelf first, then step by step toward the viewer.
 /// The vial fades from one to the next while the pointer is over a box. All are drawn on one canvas, so they line up.
-pub const TURNS: [f32; 5] = [18.0, 14.0, 10.0, 6.0, 2.0];
+pub const TURNS: [f32; 7] = [18.0, 15.3, 12.7, 10.0, 7.3, 4.7, 2.0];
 /// How many pictures make up the turn.
 pub const FRAMES: usize = TURNS.len();
 /// How deep the box is, as a part of its width.
@@ -24,7 +24,9 @@ const EYE: f32 = 2.7;
 /// How far to the left of the box the eye is, in box widths: seen a little from the side, as on a shelf, so the
 /// spine shows.
 const EYE_LEFT: f32 = 0.55;
-/// How tall the rendered picture is, in pixels.
+/// How tall the pictures are in the tests and the preview, in pixels. The vial asks for the size it draws them at
+/// (GPUI scales pictures without smoothing, so a picture much larger than drawn shimmers while it moves).
+#[cfg(test)]
 const HEIGHT: u32 = 480;
 /// Samples per pixel along each axis (smooth edges).
 const SAMPLES: u32 = 3;
@@ -138,8 +140,8 @@ fn faces(h: f32, turn: f32) -> ([Point2; 4], [Point2; 4]) {
     (front3.map(|p| project(p, h, turn)), spine3.map(|p| project(p, h, turn)))
 }
 
-/// The cover as a box turned by `TURNS[frame]`: a transparent picture `HEIGHT` px tall, with a soft shadow.
-pub fn render(cover: &RgbaImage, frame: usize) -> RgbaImage {
+/// The cover as a box turned by `TURNS[frame]`: a transparent picture `height` px tall, with a soft shadow.
+pub fn render(cover: &RgbaImage, frame: usize, height: u32) -> RgbaImage {
     let aspect = cover.height() as f32 / cover.width().max(1) as f32;
     let h = aspect;
     let (front_s, spine_s) = faces(h, TURNS[frame.min(FRAMES - 1)]);
@@ -149,7 +151,7 @@ pub fn render(cover: &RgbaImage, frame: usize) -> RgbaImage {
     let (min_x, max_x) = all.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
     let (min_y, max_y) = all.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
     let margin = 0.06 * (max_y - min_y);
-    let scale = HEIGHT as f32 / (max_y - min_y + 2.0 * margin);
+    let scale = height as f32 / (max_y - min_y + 2.0 * margin);
     let width = ((max_x - min_x + 2.0 * margin) * scale).ceil() as u32;
     let to_px = |p: Point2| ((p.0 - min_x + margin) * scale, (p.1 - min_y + margin) * scale);
     let (Some(front), Some(spine)) = (Homography::square_to(front_s.map(to_px)), Homography::square_to(spine_s.map(to_px))) else {
@@ -158,9 +160,9 @@ pub fn render(cover: &RgbaImage, frame: usize) -> RgbaImage {
 
     let (cw, ch) = (cover.width() as f32, cover.height() as f32);
     let strip = cw * 0.14;
-    let mut out = RgbaImage::new(width, HEIGHT);
+    let mut out = RgbaImage::new(width, height);
     let n = SAMPLES as f32;
-    for py in 0..HEIGHT {
+    for py in 0..height {
         for px in 0..width {
             let mut acc = [0.0f32; 4];
             for sy in 0..SAMPLES {
@@ -229,34 +231,49 @@ fn cache_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("io.github.wolfskii.vials").join("boxes")
 }
 
-/// The file frame `frame` of the box of `cover` is kept in: named after the cover's path, when it changed, the look
-/// and the frame.
-pub fn cache_path(cover: &Path, frame: usize) -> PathBuf {
+/// What is made of a cover: frame `n` of its box, or the flat cover at the size it is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Picture {
+    Box(usize),
+    Flat,
+}
+
+/// The file a picture of `cover` `height` px tall is kept in: named after the cover's path, when it changed, the
+/// look, the picture and the size.
+pub fn cache_path(cover: &Path, picture: Picture, height: u32) -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     cover.hash(&mut hasher);
     std::fs::metadata(cover).and_then(|m| m.modified()).ok().hash(&mut hasher);
     LOOK.hash(&mut hasher);
-    frame.hash(&mut hasher);
+    picture.hash(&mut hasher);
+    height.hash(&mut hasher);
     cache_dir().join(format!("{:016x}.png", hasher.finish()))
 }
 
-/// Frame `frame` of the box picture of `cover`, made now if it is not in the cache yet (a fraction of a second: call
-/// off the UI thread). `None` if the cover cannot be read.
-pub fn cached(cover: &Path, frame: usize) -> Option<PathBuf> {
-    let path = cache_path(cover, frame);
+/// A picture of `cover`, `height` px tall, made now if it is not in the cache yet (a fraction of a second: call off
+/// the UI thread). `None` if the cover cannot be read.
+pub fn cached(cover: &Path, picture: Picture, height: u32) -> Option<PathBuf> {
+    let path = cache_path(cover, picture, height);
     if path.is_file() {
         return Some(path);
     }
     let img = image::open(cover).ok()?.to_rgba8();
-    // Big covers are made smaller first: the box is only HEIGHT px tall.
-    let img = if img.height() > HEIGHT * 2 { imageops::resize(&img, img.width() * HEIGHT * 2 / img.height(), HEIGHT * 2, imageops::FilterType::Triangle) } else { img };
-    let boxed = render(&img, frame);
+    let height = height.clamp(16, 2048);
+    let made = match picture {
+        // Made smaller with a good filter here, so the vial draws it at about its own size.
+        Picture::Flat => imageops::resize(&img, (img.width() * height / img.height().max(1)).max(1), height, imageops::FilterType::Lanczos3),
+        Picture::Box(frame) => {
+            // Big covers are made smaller first: twice the box's height is plenty to sample from.
+            let img = if img.height() > height * 2 { imageops::resize(&img, (img.width() * height * 2 / img.height()).max(1), height * 2, imageops::FilterType::Triangle) } else { img };
+            render(&img, frame, height)
+        }
+    };
     std::fs::create_dir_all(cache_dir()).ok()?;
     // Two vials may show the same game: each writes its own file, and the last rename wins.
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let tmp = path.with_extension(format!("{}.tmp", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    boxed.save_with_format(&tmp, image::ImageFormat::Png).ok()?;
+    made.save_with_format(&tmp, image::ImageFormat::Png).ok()?;
     std::fs::rename(&tmp, &path).ok()?;
     Some(path)
 }
@@ -281,7 +298,7 @@ mod tests {
     fn the_box_shows_the_cover_turned_with_a_darker_spine_on_its_left() {
         // A plain red cover, 2:3.
         let cover = RgbaImage::from_pixel(60, 90, Rgba([200, 40, 40, 255]));
-        let boxed = render(&cover, 0);
+        let boxed = render(&cover, 0, HEIGHT);
         assert_eq!(boxed.height(), HEIGHT);
         assert!(boxed.width() < HEIGHT, "taller than wide, like the cover: {}", boxed.width());
         assert_eq!(boxed.get_pixel(0, 0).0[3], 0, "the corners stay see-through");
@@ -299,7 +316,7 @@ mod tests {
     #[test]
     fn every_frame_of_the_turn_has_the_same_size_and_the_last_shows_less_spine() {
         let cover = RgbaImage::from_pixel(60, 90, Rgba([200, 40, 40, 255]));
-        let frames: Vec<RgbaImage> = (0..FRAMES).map(|f| render(&cover, f)).collect();
+        let frames: Vec<RgbaImage> = (0..FRAMES).map(|f| render(&cover, f, HEIGHT)).collect();
         assert!(frames.iter().all(|f| f.dimensions() == frames[0].dimensions()), "the frames line up");
         // Spine pixels: opaque and darker than the front's red.
         let spine = |img: &RgbaImage| img.pixels().filter(|p| p.0[3] == 255 && p.0[0] < 140).count();
@@ -316,7 +333,7 @@ mod preview {
         let Some(out) = std::env::var_os("BOXART_PREVIEW") else { return };
         let root = vials_core::steam::root().expect("Steam");
         let covers: Vec<_> = [570u32, 892_970, 105_600, 3_241_660, 945_360, 1_808_500].iter().filter_map(|id| vials_core::steam::cover(root, *id)).take(2).collect();
-        let boxes: Vec<_> = covers.iter().flat_map(|c| { let img = image::open(c).unwrap().to_rgba8(); (0..super::FRAMES).map(move |f| super::render(&img, f)) }).collect();
+        let boxes: Vec<_> = covers.iter().flat_map(|c| { let img = image::open(c).unwrap().to_rgba8(); (0..super::FRAMES).map(move |f| super::render(&img, f, super::HEIGHT)) }).collect();
         let (w, h) = (boxes.iter().map(|b| b.width() + 20).sum::<u32>() + 20, super::HEIGHT + 40);
         let mut sheet = image::RgbaImage::from_pixel(w, h, image::Rgba([28, 30, 36, 255]));
         let mut x = 20;

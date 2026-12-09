@@ -146,11 +146,11 @@ pub struct VialView {
     /// How covers are drawn here (this vial's choice, else the setting), and the box pictures made so far
     /// (`None`: it could not be made), with the covers whose box is being made.
     cover_style: vials_core::model::CoverStyle,
-    boxes: RefCell<HashMap<PathBuf, Option<PathBuf>>>,
-    boxes_wanted: RefCell<HashSet<PathBuf>>,
-    boxes_pending: HashSet<PathBuf>,
+    boxes: RefCell<HashMap<ArtKey, Option<PathBuf>>>,
+    boxes_wanted: RefCell<HashSet<ArtKey>>,
+    boxes_pending: HashSet<ArtKey>,
     /// The rest of each box's turn toward the viewer (`boxart::TURNS` after the first), once made.
-    turns: HashMap<PathBuf, Vec<PathBuf>>,
+    turns: HashMap<ArtKey, Vec<PathBuf>>,
     /// Game covers that are up (under the pointer or selected) or settling back: by item id. And the game the
     /// pointer is over.
     lifts: HashMap<String, Lift>,
@@ -252,6 +252,9 @@ fn shorten(text: &SharedString, max: usize) -> SharedString {
 
 /// A Steam game (its id) and the cover Steam has cached for it.
 type GameCover = (u32, Option<PathBuf>, Option<String>);
+
+/// A picture made of a game cover (see `boxart`): the cover, which picture, and how tall in pixels.
+type ArtKey = (PathBuf, crate::boxart::Picture, u32);
 
 /// How long a game cover takes to lift when the pointer comes over it (and to settle back).
 const LIFT_SECONDS: f32 = 0.2;
@@ -2048,30 +2051,33 @@ impl Render for VialView {
                             let installed = self.is_installed(*app);
                             let name = title.clone().map_or_else(|| item.name.clone(), SharedString::from);
                             let cover_h = (cover_w * 1.5).round();
-                            // The box picture, once it has been made (until then the flat cover).
-                            let boxed = match (self.cover_style, cover) {
-                                (vials_core::model::CoverStyle::Box, Some(path)) => match self.boxes.borrow().get(path) {
-                                    Some(made) => made.clone(),
-                                    None => {
-                                        self.boxes_wanted.borrow_mut().insert(path.clone());
-                                        None
-                                    }
-                                },
-                                _ => None,
-                            };
+                            // The picture made for this size of the screen's pixels (as big as when lifted, in steps of 8
+                            // px so a small change of size does not make new ones): the box, or the flat cover made
+                            // smaller. Until it is made, the cover as Steam keeps it.
+                            let is_box_style = self.cover_style == vials_core::model::CoverStyle::Box;
+                            let pixels = ((cover_h * 1.08 * self.icon_scale.max(1.0) / 8.0).ceil() * 8.0) as u32;
+                            let key = cover.as_ref().map(|path| (path.clone(), if is_box_style { crate::boxart::Picture::Box(0) } else { crate::boxart::Picture::Flat }, pixels));
+                            let made = key.as_ref().and_then(|key| match self.boxes.borrow().get(key) {
+                                Some(made) => made.clone(),
+                                None => {
+                                    self.boxes_wanted.borrow_mut().insert(key.clone());
+                                    None
+                                }
+                            });
+                            let is_box = is_box_style && made.is_some();
                             // Under the pointer the cover lifts a little, and a box turns toward the viewer: drawn
                             // larger in a slot of the resting size, so nothing around it moves.
                             let lift = self.lifts.get(&item.id).map_or(0.0, |l| l.amount(now));
-                            let grow = 1.0 + lift * if boxed.is_some() { 0.08 } else { 0.06 };
+                            let grow = 1.0 + lift * if is_box { 0.08 } else { 0.06 };
                             let (w, h) = (cover_w * grow, cover_h * grow);
                             // Where the cover itself is within its picture (a box has its spine and shadow around it).
-                            let is_box = boxed.is_some();
                             let (inset_x, inset_y) = if is_box { (0.11 * w, 0.09 * h) } else { (0.0, 0.0) };
                             let frame = div().size_full().rounded(px(6.)).overflow_hidden().shadow_md().bg(rgba(t.placeholder));
-                            let picture = match (boxed, cover) {
-                                (Some(base), Some(path)) => {
+                            let picture = match (made, cover) {
+                                (Some(base), Some(_)) if is_box => {
                                     // The turn is a row of pictures: show the one at this point of it, fading into the next.
-                                    let frames: Vec<PathBuf> = std::iter::once(base).chain(self.turns.get(path).into_iter().flatten().cloned()).collect();
+                                    let turn = key.as_ref().and_then(|key| self.turns.get(key));
+                                    let frames: Vec<PathBuf> = std::iter::once(base).chain(turn.into_iter().flatten().cloned()).collect();
                                     let at = lift * (frames.len() - 1) as f32;
                                     let near = (at.floor() as usize).min(frames.len() - 1);
                                     div()
@@ -2084,7 +2090,8 @@ impl Render for VialView {
                                         }))
                                         .into_any_element()
                                 }
-                                (_, Some(path)) => frame.child(img(path.clone()).size_full().object_fit(gpui::ObjectFit::Cover)).into_any_element(),
+                                (Some(flat), _) => frame.child(img(flat).size_full().object_fit(gpui::ObjectFit::Cover)).into_any_element(),
+                                (None, Some(path)) => frame.child(img(path.clone()).size_full().object_fit(gpui::ObjectFit::Cover)).into_any_element(),
                                 // No art cached by Steam: the name on a tile.
                                 (_, None) => frame
                                     .flex()
@@ -2165,13 +2172,13 @@ impl Render for VialView {
                     })
             }));
 
-        // Covers drawn as boxes whose picture is not made yet: made off the UI thread, then drawn.
-        let wanted: Vec<PathBuf> = self.boxes_wanted.borrow_mut().drain().filter(|p| !self.boxes_pending.contains(p)).collect();
+        // Cover pictures not made yet: made off the UI thread, then drawn.
+        let wanted: Vec<ArtKey> = self.boxes_wanted.borrow_mut().drain().filter(|p| !self.boxes_pending.contains(p)).collect();
         if !wanted.is_empty() {
             self.boxes_pending.extend(wanted.iter().cloned());
             cx.spawn(async move |this, cx| {
-                let made = cx.background_executor().spawn(async move { wanted.into_iter().map(|p| { let b = crate::boxart::cached(&p, 0); (p, b) }).collect::<Vec<_>>() }).await;
-                let turnable: Vec<PathBuf> = made.iter().filter(|(_, b)| b.is_some()).map(|(p, _)| p.clone()).collect();
+                let made = cx.background_executor().spawn(async move { wanted.into_iter().map(|key| { let made = crate::boxart::cached(&key.0, key.1, key.2); (key, made) }).collect::<Vec<_>>() }).await;
+                let turnable: Vec<ArtKey> = made.iter().filter(|(key, made)| made.is_some() && key.1 == crate::boxart::Picture::Box(0)).map(|(key, _)| key.clone()).collect();
                 let _ = this.update(cx, |view, cx| {
                     for (cover, boxed) in made {
                         view.boxes_pending.remove(&cover);
@@ -2182,7 +2189,12 @@ impl Render for VialView {
                 // Then the rest of each box's turn, which is only needed once the pointer comes over it.
                 let turns = cx
                     .background_executor()
-                    .spawn(async move { turnable.into_iter().filter_map(|p| (1..crate::boxart::FRAMES).map(|f| crate::boxart::cached(&p, f)).collect::<Option<Vec<_>>>().map(|frames| (p, frames))).collect::<Vec<_>>() })
+                    .spawn(async move {
+                        turnable
+                            .into_iter()
+                            .filter_map(|key| (1..crate::boxart::FRAMES).map(|f| crate::boxart::cached(&key.0, crate::boxart::Picture::Box(f), key.2)).collect::<Option<Vec<_>>>().map(|frames| (key, frames)))
+                            .collect::<Vec<_>>()
+                    })
                     .await;
                 let _ = this.update(cx, |view, cx| {
                     view.turns.extend(turns);
