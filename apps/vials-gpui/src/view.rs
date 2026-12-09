@@ -228,6 +228,16 @@ pub fn display_name(id: &str) -> String {
     }
 }
 
+/// `text` cut to at most `max` characters, with an ellipsis. GPUI does not cut text that needs one more wrapped
+/// line than it may show (it lets the last line run on, clipped at both sides), so long names are cut up front.
+fn shorten(text: &SharedString, max: usize) -> SharedString {
+    if text.chars().count() <= max.max(8) {
+        return text.clone();
+    }
+    let cut: String = text.chars().take(max.max(8).saturating_sub(1)).collect();
+    format!("{}\u{2026}", cut.trim_end()).into()
+}
+
 /// A Steam game (its id) and the cover Steam has cached for it.
 type GameCover = (u32, Option<PathBuf>, Option<String>);
 
@@ -348,7 +358,8 @@ impl VialView {
             items: Vec::new(),
             icons: HashMap::new(),
             icons_requested: HashSet::new(),
-            covers: false,
+            // Box art is read now, not only after a change: a vial that was a Steam vial when Vials last ran still is.
+            covers: live.as_ref().and_then(|l| l.engine.vials().into_iter().find(|v| v.id == l.vial_id)).is_some_and(|v| v.covers),
             scroll: gpui::ScrollHandle::new(),
             thumb_grab: None,
             last_scroll_max: 0.0,
@@ -1598,6 +1609,10 @@ impl VialView {
     /// Where the scrollbar's thumb is: (top of the track, track height, thumb top inside the track, thumb height,
     /// scroll range). `None` when everything fits.
     fn bar_geometry(&self) -> Option<(f32, f32, f32, f32, f32)> {
+        // GPUI counts the padding of a container with no children as content that is out of view.
+        if self.items.is_empty() {
+            return None;
+        }
         let max = f32::from(self.scroll.max_offset().height);
         let view = self.scroll.bounds();
         let view_h = f32::from(view.size.height);
@@ -1963,9 +1978,15 @@ impl Render for VialView {
                         None => icon,
                     })
                     .child({
-                        let name = if masked { SharedString::from("\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}") } else { item.name.clone() };
+                        let name = if masked {
+                            SharedString::from("\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}")
+                        } else {
+                            // A game shows its real title; a long name is cut so it never needs more lines than are shown.
+                            let full = game.as_ref().and_then(|g| g.2.clone()).map_or_else(|| item.name.clone(), SharedString::from);
+                            shorten(&full, (label_w / 2.0) as usize)
+                        };
                         let label = |text: SharedString| {
-                            let d = div().w(px(label_w)).text_size(px(font_px)).line_height(px((font_px * 1.34).round())).text_center().line_clamp(2).text_ellipsis();
+                            let d = div().w(px(label_w)).text_size(px(font_px)).line_height(px((font_px * 1.34).round())).text_center().line_clamp(3).text_ellipsis();
                             let d = match &font_family {
                                 Some(family) => d.font_family(family.clone()),
                                 None => d,
@@ -2221,8 +2242,20 @@ mod tests {
         view.update(cx, |v, cx| v.drag_thumb(top + track + 500.0, 0.0, cx));
         let end = view.read_with(cx, |v, _| (-f32::from(v.scroll.offset().y), f32::from(v.scroll.max_offset().height)));
         assert!((end.0 - end.1).abs() < 1.0, "scrolled to the end: {end:?}");
-        let few = cx.add_window_view(|window, cx| VialView::new(window, init(), cx));
-        let _ = few;
+    }
+
+    #[gpui::test]
+    fn an_empty_vial_or_one_whose_items_fit_has_no_scrollbar(cx: &mut TestAppContext) {
+        let mut empty = init();
+        empty.ids = Vec::new();
+        let (view, cx) = cx.add_window_view(|window, cx| VialView::new(window, empty, cx));
+        cx.run_until_parked();
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.bar_geometry()).is_none(), "nothing to scroll in an empty vial");
+        let (view, cx) = cx.add_window_view(|window, cx| VialView::new(window, init(), cx));
+        cx.run_until_parked();
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.bar_geometry()).is_none(), "four items fit");
     }
 
     fn press(view: &Entity<VialView>, cx: &mut gpui::VisualTestContext, keys: &str) {
