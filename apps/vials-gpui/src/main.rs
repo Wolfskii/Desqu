@@ -610,6 +610,8 @@ fn main() {
                                     };
                                     let portal_live = view::Live { engine: engine.clone(), revision: revision.clone(), vial_id: String::new() };
                                     let none_picked = picked.is_empty();
+                                    let steam_engine = engine.clone();
+                                    let steam_revision = revision.clone();
                                     let entry = MenuEntry::new(label, move |cx| {
                                         if engine.create_vial_with(rect, &picked).is_some() {
                                             bump(&revision, cx);
@@ -619,6 +621,27 @@ fn main() {
                                     let mut entries = vec![entry];
                                     if none_picked {
                                         entries.push(MenuEntry::new("New folder portal here...", move |cx| view::new_portal(cx, portal_live.clone(), None, Some(rect))).icon(menu::Icon::Add));
+                                    }
+                                    if none_picked && vials_core::steam::root().is_some() {
+                                        entries.push(
+                                            MenuEntry::new("New Steam vial here...", move |cx| {
+                                                let choices: Vec<MenuEntry> = vials_core::steam::choices()
+                                                    .into_iter()
+                                                    .enumerate()
+                                                    .flat_map(|(i, (key, name))| {
+                                                        let (engine, revision) = (steam_engine.clone(), steam_revision.clone());
+                                                        let entry = MenuEntry::new(name, move |cx| {
+                                                            if engine.create_steam(rect, &key).is_some() {
+                                                                bump(&revision, cx);
+                                                            }
+                                                        });
+                                                        if i == 1 { vec![MenuEntry::separator(), entry] } else { vec![entry] }
+                                                    })
+                                                    .collect();
+                                                menu::open(cx, up, choices);
+                                            })
+                                            .icon(menu::Icon::Add),
+                                        );
                                     }
                                     menu::open(cx, up, entries);
                                 });

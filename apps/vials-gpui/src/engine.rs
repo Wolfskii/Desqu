@@ -438,10 +438,16 @@ impl Engine {
 
     /// A vial of box art for a Steam collection (or `installed`), named after it. `None` without Steam.
     pub fn create_steam_at(&self, point: Option<(i32, i32)>, key: &str) -> Option<String> {
+        let rect = self.popup_rect(point)?;
+        self.create_steam(rect, key)
+    }
+
+    /// The same, in `rect` (where a selection box was dragged).
+    pub fn create_steam(&self, rect: PixelRect, key: &str) -> Option<String> {
         let root = vials_core::steam::root()?;
         vials_core::steam::sync_collection(root, key).ok()?;
         let folder = vials_core::steam::folder_for(key);
-        let vial = self.create_portal_at(point, &folder.to_string_lossy())?;
+        let vial = self.create_portal(rect, &folder.to_string_lossy())?;
         self.point_at_steam(&vial, key);
         Some(vial)
     }
