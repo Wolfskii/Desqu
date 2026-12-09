@@ -143,6 +143,11 @@ pub struct VialView {
     icons_requested: HashSet<String>,
     /// Games are drawn as box art; what each item turned out to be (a Steam game and its cover, or not).
     covers: bool,
+    /// The scrolling of the grid, a drag on the scrollbar's thumb (where in the thumb it was grabbed), and the
+    /// scroll range last drawn (the bar follows it).
+    scroll: gpui::ScrollHandle,
+    thumb_grab: Option<f32>,
+    last_scroll_max: f32,
     cover_cache: RefCell<HashMap<String, Option<GameCover>>>,
     installed_cache: RefCell<(Option<std::time::Instant>, HashSet<u32>)>,
     /// The item the keyboard is on, and where a Shift range starts.
@@ -224,7 +229,7 @@ pub fn display_name(id: &str) -> String {
 }
 
 /// A Steam game (its id) and the cover Steam has cached for it.
-type GameCover = (u32, Option<PathBuf>);
+type GameCover = (u32, Option<PathBuf>, Option<String>);
 
 /// What the box art of a Steam game shortcut is drawn at: the width, from the icon size of the vial.
 fn cover_width(icon_px: f32) -> f32 {
@@ -237,7 +242,7 @@ impl VialView {
         if let Some(known) = self.cover_cache.borrow().get(id) {
             return known.clone();
         }
-        let found = vials_core::steam::app_id_of_file(Path::new(id)).map(|app| (app, vials_core::steam::root().and_then(|r| vials_core::steam::cover(r, app))));
+        let found = vials_core::steam::app_id_of_file(Path::new(id)).map(|app| (app, vials_core::steam::root().and_then(|r| vials_core::steam::cover(r, app)), vials_core::steam::name_of_file(Path::new(id))));
         self.cover_cache.borrow_mut().insert(id.to_string(), found.clone());
         found
     }
@@ -324,6 +329,9 @@ impl VialView {
             icons: HashMap::new(),
             icons_requested: HashSet::new(),
             covers: false,
+            scroll: gpui::ScrollHandle::new(),
+            thumb_grab: None,
+            last_scroll_max: 0.0,
             cover_cache: RefCell::new(HashMap::new()),
             installed_cache: RefCell::new((None, HashSet::new())),
             icon_size: live.as_ref().and_then(|l| l.engine.vials().into_iter().find(|v| v.id == l.vial_id)).map_or(desktop_icon_px(), |v| v.icon_px(desktop_icon_px())),
@@ -1508,6 +1516,8 @@ impl VialView {
         let from = self.cursor.or_else(|| self.selected.iter().next_back().copied());
         let Some(to) = nav::step(&places, from, dir) else { return };
         self.cursor = Some(to);
+        // Keep the item the keyboard is on in view.
+        self.scroll.scroll_to_item(to);
         if extend {
             let anchor = *self.anchor.get_or_insert(from.unwrap_or(to));
             self.selected = nav::range(anchor, to).collect();
@@ -1523,8 +1533,40 @@ impl VialView {
         self.selected.iter().filter_map(|i| self.items.get(*i)).map(|it| it.id.clone()).collect()
     }
 
+    /// Where the scrollbar's thumb is: (top of the track, track height, thumb top inside the track, thumb height,
+    /// scroll range). `None` when everything fits.
+    fn bar_geometry(&self) -> Option<(f32, f32, f32, f32, f32)> {
+        let max = f32::from(self.scroll.max_offset().height);
+        let view = self.scroll.bounds();
+        let view_h = f32::from(view.size.height);
+        if max < 1.0 || view_h < 40.0 {
+            return None;
+        }
+        let track = view_h - 8.0;
+        let thumb = (track * view_h / (view_h + max)).clamp(28.0, track);
+        let scrolled = (-f32::from(self.scroll.offset().y)).clamp(0.0, max);
+        Some((f32::from(view.origin.y) + 4.0, track, scrolled / max * (track - thumb), thumb, max))
+    }
+
+    /// The thumb follows the pointer at `y` (window coordinates), grabbed `grab` pixels below its top.
+    fn drag_thumb(&mut self, y: f32, grab: f32, cx: &mut Context<Self>) {
+        let Some((top, track, _, thumb, max)) = self.bar_geometry() else { return };
+        let room = (track - thumb).max(1.0);
+        let scrolled = ((y - top - grab) / room * max).clamp(0.0, max);
+        self.scroll.set_offset(gpui::point(px(0.), px(-scrolled)));
+        cx.notify();
+    }
+
     fn on_mouse_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let left = e.pressed_button == Some(MouseButton::Left);
+        if let Some(grab) = self.thumb_grab {
+            if left {
+                self.drag_thumb(f32::from(e.position.y), grab, cx);
+            } else {
+                self.thumb_grab = None;
+            }
+            return;
+        }
         if let Some(marquee) = self.marquee.as_mut() {
             if !left {
                 self.marquee = None;
@@ -1704,12 +1746,27 @@ impl Render for VialView {
         let light_text = ((text_rgb >> 16) & 0xff) + ((text_rgb >> 8) & 0xff) + (text_rgb & 0xff) > 3 * 160;
         let grid = div()
             // Where the items were drawn (window coordinates, one per child): what the box is held against.
-            .on_children_prepainted(move |all, _, _| {
-                *bounds.borrow_mut() = all.into_iter().enumerate().collect();
+            // A scrolling container hands over no bounds itself: they are read from its scroll handle (laid out
+            // unscrolled), moved by how far it is scrolled.
+            .on_children_prepainted({
+                let scroll = self.scroll.clone();
+                move |_, _, _| {
+                    let offset = scroll.offset();
+                    let mut map = HashMap::new();
+                    let mut i = 0;
+                    while let Some(b) = scroll.bounds_for_item(i) {
+                        map.insert(i, Bounds::new(b.origin + offset, b.size));
+                        i += 1;
+                    }
+                    *bounds.borrow_mut() = map;
+                }
             })
             .id("grid")
-            .flex_1()
-            .min_h_0()
+            .absolute()
+            .inset_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
             .p_2()
             .flex()
             .flex_wrap()
@@ -1736,6 +1793,7 @@ impl Render for VialView {
                 let masked = self.masked();
                 let game = if self.covers && !masked { self.game_of(&item.id) } else { None };
                 let cover_w = cover_width(icon_px);
+                let label_w = (if game.is_some() { cover_w + 14.0 } else { item_w }) - 12.0;
                 let icon = match self.icons.get(&item.id).filter(|_| !masked) {
                     Some(image) => img(image.clone()).size(px(icon_px)).object_fit(gpui::ObjectFit::Contain).into_any_element(),
                     None => div().size(px(icon_px)).rounded(px(6.)).bg(rgba(t.placeholder)).into_any_element(),
@@ -1795,9 +1853,9 @@ impl Render for VialView {
                         }
                     }))
                     .child(match &game {
-                        Some((app, cover)) => {
+                        Some((app, cover, title)) => {
                             let installed = self.is_installed(*app);
-                            let name = item.name.clone();
+                            let name = title.clone().map_or_else(|| item.name.clone(), SharedString::from);
                             let frame = div()
                                 .w(px(cover_w))
                                 .h(px((cover_w * 1.5).round()))
@@ -1829,14 +1887,14 @@ impl Render for VialView {
                     .child({
                         let name = if masked { SharedString::from("\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}") } else { item.name.clone() };
                         let label = |text: SharedString| {
-                            let d = div().w_full().text_size(px(font_px)).line_height(px((font_px * 1.34).round())).text_center().line_clamp(2).text_ellipsis();
+                            let d = div().w(px(label_w)).text_size(px(font_px)).line_height(px((font_px * 1.34).round())).text_center().line_clamp(2).text_ellipsis();
                             let d = match &font_family {
                                 Some(family) => d.font_family(family.clone()),
                                 None => d,
                             };
                             d.child(text)
                         };
-                        let mut holder = div().relative().w_full();
+                        let mut holder = div().relative().w(px(label_w));
                         if light_text {
                             holder = holder.child(label(name.clone()).absolute().top(px(1.)).left(px(1.)).text_color(rgba(0x000000b0)));
                         }
@@ -1865,6 +1923,52 @@ impl Render for VialView {
                     })
             }));
 
+        // A thin scrollbar on the right when the items do not all fit, in the vial's own colours.
+        let max_now = f32::from(self.scroll.max_offset().height);
+        self.last_scroll_max = max_now;
+        let weak_view = cx.entity().downgrade();
+        window.on_next_frame(move |_, cx| {
+            // The range is only known once the items have been laid out: draw again when it changed.
+            let _ = weak_view.update(cx, |view, cx| {
+                if (f32::from(view.scroll.max_offset().height) - view.last_scroll_max).abs() > 0.5 {
+                    cx.notify();
+                }
+            });
+        });
+        let bar = self.bar_geometry().map(|(_, _, thumb_top, thumb_h, _)| {
+            let base = t.text & 0xffffff00;
+            let dragging = self.thumb_grab.is_some();
+            div()
+                .id("scrollbar")
+                .absolute()
+                .top(px(4.))
+                .bottom(px(4.))
+                .right(px(2.))
+                .w(px(14.))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                        let Some((top, _, thumb_top, thumb_h, _)) = this.bar_geometry() else { return };
+                        let rel = f32::from(e.position.y) - top;
+                        // On the thumb: it is held where it was grabbed. Beside it: it jumps there, centred.
+                        let grab = if rel >= thumb_top && rel <= thumb_top + thumb_h { rel - thumb_top } else { thumb_h / 2.0 };
+                        this.thumb_grab = Some(grab);
+                        this.drag_thumb(f32::from(e.position.y), grab, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(thumb_top))
+                        .h(px(thumb_h))
+                        .right(px(3.))
+                        .w(px(if dragging { 7. } else { 5. }))
+                        .rounded_full()
+                        .bg(rgba(base | if dragging { 0x99 } else { 0x44 }))
+                        .hover(move |s| s.bg(rgba(base | 0x88)).w(px(7.))),
+                )
+        });
         div()
             .id("vial")
             .track_focus(&self.focus)
@@ -1875,6 +1979,7 @@ impl Render for VialView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
                     this.press = None;
+                    this.thumb_grab = None;
                     if this.marquee.take().is_some() {
                         cx.notify();
                     }
@@ -1961,7 +2066,7 @@ impl Render for VialView {
                         .child(div().id("search-close").px_1().cursor_pointer().hover(move |s| s.bg(rgba(t.hover))).child("x").on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_search(cx)))),
                 )
             })
-            .when(!self.shown_collapsed(), |d| d.child(grid))
+            .when(!self.shown_collapsed(), |d| d.child(div().relative().flex_1().min_h_0().child(grid).children(bar)))
             .when(self.incoming > 0, |d| {
                 let n = self.incoming;
                 d.child(
@@ -2041,6 +2146,24 @@ mod tests {
         assert_eq!(found, (Some(105_600), None), "a Steam shortcut is a game, a web link stays an icon");
         assert_eq!(view.read_with(cx, |v, _| v.bounds.borrow().len()), 2, "both are drawn");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[gpui::test]
+    fn a_vial_with_more_items_than_fit_gets_a_scrollbar_whose_thumb_scrolls_it(cx: &mut TestAppContext) {
+        let mut start = init();
+        start.ids = (0..400).map(|i| format!("C:/no/such/item{i}.txt")).collect();
+        let (view, cx) = cx.add_window_view(|window, cx| VialView::new(window, start, cx));
+        cx.run_until_parked();
+        cx.run_until_parked();
+        let bar = view.read_with(cx, |v, _| v.bar_geometry());
+        let (top, track, thumb_top, thumb_h, max) = bar.expect("there is a scrollbar when the items overflow");
+        assert!(max > 100.0 && thumb_h < track && thumb_top == 0.0, "{bar:?}");
+        // Dragging the thumb to the bottom of its track scrolls to the end.
+        view.update(cx, |v, cx| v.drag_thumb(top + track + 500.0, 0.0, cx));
+        let end = view.read_with(cx, |v, _| (-f32::from(v.scroll.offset().y), f32::from(v.scroll.max_offset().height)));
+        assert!((end.0 - end.1).abs() < 1.0, "scrolled to the end: {end:?}");
+        let few = cx.add_window_view(|window, cx| VialView::new(window, init(), cx));
+        let _ = few;
     }
 
     fn press(view: &Entity<VialView>, cx: &mut gpui::VisualTestContext, keys: &str) {

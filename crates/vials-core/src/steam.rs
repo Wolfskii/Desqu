@@ -331,6 +331,12 @@ pub fn choices() -> Vec<(String, String)> {
     out
 }
 
+/// The real title of a game a shortcut of ours was written for.
+pub fn name_of_file(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    text.lines().find_map(|l| l.strip_prefix("DesquName=")).map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
+}
+
 /// The folder the shortcuts of a collection are written to.
 pub fn folder_for(key: &str) -> PathBuf {
     let safe: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
@@ -366,7 +372,8 @@ pub fn sync_folder(dir: &Path, games: &[(u32, String)]) -> std::io::Result<bool>
     }
     for (file, (id, _)) in &wanted {
         let path = dir.join(file);
-        let text = format!("[InternetShortcut]\r\nURL=steam://rungameid/{id}\r\n");
+        // `DesquName` is ours (Windows ignores it): the real title, which a file name cannot always hold (":").
+        let text = format!("[InternetShortcut]\r\nURL=steam://rungameid/{id}\r\nDesquName={}\r\n", wanted[file].1);
         if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
             std::fs::write(&path, text)?;
             changed = true;
