@@ -96,6 +96,13 @@ pub struct Vial {
     /// The title sits in the middle of the title bar instead of at its left.
     #[serde(default)]
     pub title_center: bool,
+    /// A Steam vial: the collection of the Steam account it shows (a Steam collection key, or `installed`). Its
+    /// `source` is the folder of shortcuts that is kept in step with that collection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steam: Option<String>,
+    /// Games are drawn as box art (the cover of each Steam game shortcut) instead of icons.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub covers: bool,
     /// A folder portal: the vial shows this folder (any local, network or cloud folder) instead of items of
     /// the desktop. Nothing is hidden on the desktop and `items` stays empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -430,6 +437,8 @@ impl VialsConfig {
                 color: None,
                 icon_size: None,
                 title_center: false,
+                steam: None,
+                covers: false,
                 source: None,
                 tab_host: None,
             },
@@ -457,6 +466,8 @@ impl VialsConfig {
             color: None,
             icon_size: None,
             title_center: false,
+            steam: None,
+            covers: false,
             source: None,
             tab_host: None,
         });
@@ -840,6 +851,8 @@ mod tests {
             color: None,
             icon_size: None,
             title_center: false,
+            steam: None,
+            covers: false,
             source: None,
             tab_host: None,
         }

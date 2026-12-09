@@ -5,6 +5,12 @@ being released as the release notes and as the in-app update description.
 
 ## Unreleased
 
+- Steam vials: "New Steam vial here..." shows your installed games or any of your Steam collections as box art
+  (the cover Steam has cached for each game). Double-click starts the game; games you do not have installed are
+  dimmed. The vial follows Steam: new games and changed collections appear by themselves. Dynamic collections
+  (filters Steam works out itself) are not offered.
+- Any vial can show Steam game shortcuts as box art: Look... > Steam games as box art, then drag the games' shortcuts in.
+
 ## 0.9.1
 
 - Vials stay under your app windows when you click them, like the desktop itself.

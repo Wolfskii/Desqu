@@ -25,6 +25,10 @@ and they come back exactly where they were.
   crash: the next start restores them).
 - **Auto-sort rules.** Optional rules (by extension, kind or name pattern) send new desktop items
   to a vial. Items you took out by hand are remembered and not sorted again.
+- **Steam vials.** *New Steam vial here...* shows your installed Steam games, or one of your Steam collections
+  (Favorites, tags, your own), as box art. Double-click starts a game; games you do not have installed are
+  dimmed. It reads what Steam keeps on this PC (library, collections, cached covers) and changes nothing of
+  Steam's. Any other vial can show Steam game shortcuts as box art too (*Look... > Steam games as box art*).
 - **Works alone or inside Desqu.** The standalone app and [Desqu](../desqu-gpui/README.md) share the
   same settings; only one of them runs at a time.
 

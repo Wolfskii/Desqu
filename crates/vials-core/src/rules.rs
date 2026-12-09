@@ -339,6 +339,8 @@ mod tests {
             color: None,
             icon_size: None,
             title_center: false,
+            steam: None,
+            covers: false,
             source: None,
             tab_host: None,
         }

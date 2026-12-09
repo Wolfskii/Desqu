@@ -43,6 +43,15 @@ impl Engine {
         })?;
         let engine = Arc::new(Self { layer, config: Mutex::new(config), path: path.to_path_buf(), monitors, watch: Mutex::new(None), places_changed: Default::default(), wallpaper_color: Mutex::new(None), history: Mutex::new(vials_core::history::History::new(30)) });
         engine.hide_vial_items();
+        // The shortcuts of the Steam vials follow the account: bought, removed and re-sorted games show up.
+        let weak = Arc::downgrade(&engine);
+        std::thread::spawn(move || loop {
+            match weak.upgrade() {
+                Some(engine) => engine.sync_steam(),
+                None => break,
+            }
+            std::thread::sleep(std::time::Duration::from_secs(20));
+        });
         Ok(engine)
     }
 
@@ -414,6 +423,47 @@ impl Engine {
         changed
     }
 
+    /// Writes the shortcuts of every Steam vial's collection (what is shown follows Steam).
+    pub fn sync_steam(&self) {
+        let Some(root) = vials_core::steam::root() else { return };
+        let mut keys: Vec<String> = self.config().vials.iter().filter_map(|v| v.steam.clone()).collect();
+        keys.sort();
+        keys.dedup();
+        for key in keys {
+            if let Err(e) = vials_core::steam::sync_collection(root, &key) {
+                eprintln!("could not write the Steam shortcuts of {key}: {e}");
+            }
+        }
+    }
+
+    /// A vial of box art for a Steam collection (or `installed`), named after it. `None` without Steam.
+    pub fn create_steam_at(&self, point: Option<(i32, i32)>, key: &str) -> Option<String> {
+        let root = vials_core::steam::root()?;
+        vials_core::steam::sync_collection(root, key).ok()?;
+        let folder = vials_core::steam::folder_for(key);
+        let vial = self.create_portal_at(point, &folder.to_string_lossy())?;
+        self.point_at_steam(&vial, key);
+        Some(vial)
+    }
+
+    /// Makes an existing vial (a Steam vial, say) show another collection.
+    pub fn point_at_steam(&self, vial_id: &str, key: &str) {
+        let Some(root) = vials_core::steam::root() else { return };
+        let _ = vials_core::steam::sync_collection(root, key);
+        let name = vials_core::steam::choices().into_iter().find(|c| c.0 == key).map_or_else(|| "Steam".to_string(), |c| c.1);
+        let folder = vials_core::steam::folder_for(key).to_string_lossy().into_owned();
+        self.apply(|cfg| match cfg.vials.iter_mut().find(|v| v.id == vial_id) {
+            Some(v) => {
+                v.source = Some(folder.clone());
+                v.steam = Some(key.to_string());
+                v.covers = true;
+                v.name = name.clone();
+                true
+            }
+            None => false,
+        });
+    }
+
     /// A vial that shows the folder of notes and links, named Notes.
     pub fn create_notes_at(&self, point: Option<(i32, i32)>) -> Option<String> {
         let folder = vials_core::notes::folder();
@@ -656,6 +706,8 @@ mod tests {
             color: None,
             icon_size: None,
             title_center: false,
+            steam: None,
+            covers: false,
             source: None,
             tab_host: None,
         });
@@ -732,6 +784,8 @@ mod tests {
             color: None,
             icon_size: None,
             title_center: false,
+            steam: None,
+            covers: false,
             source: None,
             tab_host: None,
         });

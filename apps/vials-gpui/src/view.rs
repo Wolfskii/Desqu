@@ -141,6 +141,10 @@ pub struct VialView {
     items: Vec<Item>,
     icons: HashMap<String, Arc<Image>>,
     icons_requested: HashSet<String>,
+    /// Games are drawn as box art; what each item turned out to be (a Steam game and its cover, or not).
+    covers: bool,
+    cover_cache: RefCell<HashMap<String, Option<GameCover>>>,
+    installed_cache: RefCell<(Option<std::time::Instant>, HashSet<u32>)>,
     /// The item the keyboard is on, and where a Shift range starts.
     cursor: Option<usize>,
     anchor: Option<usize>,
@@ -219,7 +223,35 @@ pub fn display_name(id: &str) -> String {
     }
 }
 
+/// A Steam game (its id) and the cover Steam has cached for it.
+type GameCover = (u32, Option<PathBuf>);
+
+/// What the box art of a Steam game shortcut is drawn at: the width, from the icon size of the vial.
+fn cover_width(icon_px: f32) -> f32 {
+    (icon_px * 2.4).clamp(70.0, 130.0).round()
+}
+
 impl VialView {
+    /// The Steam game an item is and its cover (`None`: not a game, so an ordinary icon); looked up once per item.
+    fn game_of(&self, id: &str) -> Option<GameCover> {
+        if let Some(known) = self.cover_cache.borrow().get(id) {
+            return known.clone();
+        }
+        let found = vials_core::steam::app_id_of_file(Path::new(id)).map(|app| (app, vials_core::steam::root().and_then(|r| vials_core::steam::cover(r, app))));
+        self.cover_cache.borrow_mut().insert(id.to_string(), found.clone());
+        found
+    }
+
+    /// Whether a game is installed (looked at again every ten seconds).
+    fn is_installed(&self, app: u32) -> bool {
+        let mut cache = self.installed_cache.borrow_mut();
+        if cache.0.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(10)) {
+            cache.1 = vials_core::steam::root().map(vials_core::steam::installed_ids).unwrap_or_default();
+            cache.0 = Some(std::time::Instant::now());
+        }
+        cache.1.contains(&app)
+    }
+
     pub fn new(window: &mut Window, init: ViewInit, cx: &mut Context<Self>) -> Self {
         let ViewInit { name, ids, collapsed, placement, live, theme } = init;
         let name = name.as_str();
@@ -291,6 +323,9 @@ impl VialView {
             items: Vec::new(),
             icons: HashMap::new(),
             icons_requested: HashSet::new(),
+            covers: false,
+            cover_cache: RefCell::new(HashMap::new()),
+            installed_cache: RefCell::new((None, HashSet::new())),
             icon_size: live.as_ref().and_then(|l| l.engine.vials().into_iter().find(|v| v.id == l.vial_id)).map_or(desktop_icon_px(), |v| v.icon_px(desktop_icon_px())),
             icon_scale: 1.0,
             title_center: live.as_ref().and_then(|l| l.engine.vials().into_iter().find(|v| v.id == l.vial_id)).is_some_and(|v| v.title_center),
@@ -568,6 +603,10 @@ impl VialView {
                 self.refetch_icons(cx);
             }
             self.title_center = vial.title_center;
+            if self.covers != vial.covers {
+                self.covers = vial.covers;
+                self.cover_cache.borrow_mut().clear();
+            }
             let config = live.engine.config();
             self.privacy_mask = config.privacy_mask;
             self.apply_capture(config.hide_from_capture);
@@ -978,6 +1017,44 @@ impl VialView {
             let on = !vial.title_center;
             move |v| v.title_center = on
         })));
+        entries.push(entry("Steam games as box art".into(), vial.covers, Box::new({
+            let on = !vial.covers;
+            move |v| v.covers = on
+        })));
+        menu::open(cx, at, entries);
+    }
+
+    /// The Steam collections of the account: choosing one makes a new Steam vial at `create` (a point), or
+    /// when that is `None` makes this vial show it.
+    fn open_steam_menu(&mut self, create: Option<(i32, i32)>, cx: &mut Context<Self>) {
+        let Some(live) = self.live.clone() else { return };
+        let Some(at) = win::cursor_position() else { return };
+        let current = live.engine.vials().into_iter().find(|v| v.id == live.vial_id).and_then(|v| v.steam);
+        let choices = vials_core::steam::choices();
+        if choices.is_empty() {
+            menu::open(cx, at, vec![MenuEntry::new("Steam was not found on this PC", |_| {})]);
+            return;
+        }
+        let mut entries = Vec::new();
+        for (i, (key, name)) in choices.into_iter().enumerate() {
+            if i == 1 {
+                entries.push(MenuEntry::separator());
+            }
+            let live = live.clone();
+            let checked = create.is_none() && current.as_deref() == Some(key.as_str());
+            entries.push(
+                MenuEntry::new(name, move |cx| {
+                    match create {
+                        Some(point) => {
+                            live.engine.create_steam_at(Some(point), &key);
+                        }
+                        None => live.engine.point_at_steam(&live.vial_id, &key),
+                    }
+                    bump(&live.revision, cx);
+                })
+                .checked(checked),
+            );
+        }
         menu::open(cx, at, entries);
     }
 
@@ -1140,6 +1217,18 @@ impl VialView {
         {
             let live = live.clone();
             entries.push(MenuEntry::new("New folder portal here...", move |cx| new_portal(cx, live.clone(), Some(at), None)));
+        }
+        {
+            let weak = weak.clone();
+            entries.push(MenuEntry::new("New Steam vial here...", move |cx| {
+                let _ = weak.update(cx, |view, cx| view.open_steam_menu(Some(at), cx));
+            }));
+        }
+        if vial.steam.is_some() {
+            let weak = weak.clone();
+            entries.push(MenuEntry::new("Show another Steam collection...", move |cx| {
+                let _ = weak.update(cx, |view, cx| view.open_steam_menu(None, cx));
+            }));
         }
         {
             let live = live.clone();
@@ -1645,6 +1734,8 @@ impl Render for VialView {
                 let is_selected = selected.contains(&i);
                 let id = item.id.clone();
                 let masked = self.masked();
+                let game = if self.covers && !masked { self.game_of(&item.id) } else { None };
+                let cover_w = cover_width(icon_px);
                 let icon = match self.icons.get(&item.id).filter(|_| !masked) {
                     Some(image) => img(image.clone()).size(px(icon_px)).object_fit(gpui::ObjectFit::Contain).into_any_element(),
                     None => div().size(px(icon_px)).rounded(px(6.)).bg(rgba(t.placeholder)).into_any_element(),
@@ -1654,7 +1745,7 @@ impl Render for VialView {
                     .id(("item", i))
                     .group("item")
                     .relative()
-                    .w(px(item_w))
+                    .w(px(if game.is_some() { cover_w + 14.0 } else { item_w }))
                     .py_2()
                     .px_1()
                     .flex()
@@ -1703,7 +1794,38 @@ impl Render for VialView {
                             cx.notify();
                         }
                     }))
-                    .child(icon)
+                    .child(match &game {
+                        Some((app, cover)) => {
+                            let installed = self.is_installed(*app);
+                            let name = item.name.clone();
+                            let frame = div()
+                                .w(px(cover_w))
+                                .h(px((cover_w * 1.5).round()))
+                                .rounded(px(8.))
+                                .overflow_hidden()
+                                .border_1()
+                                .border_color(rgba(0xffffff26))
+                                .shadow_md()
+                                .bg(rgba(t.placeholder))
+                                .when(!installed, |d| d.opacity(0.55));
+                            match cover {
+                                Some(path) => frame.child(img(path.clone()).w(px(cover_w)).h(px((cover_w * 1.5).round())).object_fit(gpui::ObjectFit::Cover)).into_any_element(),
+                                // No art cached by Steam: the name on a tile.
+                                None => frame
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .p_2()
+                                    .bg(rgba(0x3a4a6bff))
+                                    .text_center()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(name)
+                                    .into_any_element(),
+                            }
+                        }
+                        None => icon,
+                    })
                     .child({
                         let name = if masked { SharedString::from("\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}") } else { item.name.clone() };
                         let label = |text: SharedString| {
@@ -1895,6 +2017,30 @@ mod tests {
         cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
         let selected = view.read_with(cx, |v, _| v.selected.iter().copied().collect::<Vec<_>>());
         assert_eq!(selected, vec![0, 1, 2, 3]);
+    }
+
+    #[gpui::test]
+    fn steam_shortcuts_are_drawn_as_games_when_the_vial_shows_box_art(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("desqu-covers-view-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let game = dir.join("Terraria.url");
+        std::fs::write(&game, "[InternetShortcut]\r\nURL=steam://rungameid/105600\r\n").unwrap();
+        let web = dir.join("Site.url");
+        std::fs::write(&web, "[InternetShortcut]\r\nURL=https://example.com/\r\n").unwrap();
+        let ids = vec![game.to_string_lossy().into_owned(), web.to_string_lossy().into_owned()];
+        let mut start = init();
+        start.ids = ids.clone();
+        let (view, cx) = cx.add_window_view(|window, cx| VialView::new(window, start, cx));
+        view.update(cx, |v, cx| {
+            v.covers = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let found = view.read_with(cx, |v, _| (v.game_of(&ids[0]).map(|g| g.0), v.game_of(&ids[1]).map(|g| g.0)));
+        assert_eq!(found, (Some(105_600), None), "a Steam shortcut is a game, a web link stays an icon");
+        assert_eq!(view.read_with(cx, |v, _| v.bounds.borrow().len()), 2, "both are drawn");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn press(view: &Entity<VialView>, cx: &mut gpui::VisualTestContext, keys: &str) {
