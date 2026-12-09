@@ -106,6 +106,9 @@ pub struct Vial {
     /// How this vial draws game covers; `None` follows the setting for all vials.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover_style: Option<CoverStyle>,
+    /// Only the Steam games that are installed on this PC are shown (the rest of the collection is left out).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub installed_only: bool,
     /// A folder portal: the vial shows this folder (any local, network or cloud folder) instead of items of
     /// the desktop. Nothing is hidden on the desktop and `items` stays empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -458,6 +461,7 @@ impl VialsConfig {
                 steam: None,
                 covers: false,
                 cover_style: None,
+                installed_only: false,
                 source: None,
                 tab_host: None,
             },
@@ -488,6 +492,7 @@ impl VialsConfig {
             steam: None,
             covers: false,
             cover_style: None,
+            installed_only: false,
             source: None,
             tab_host: None,
         });
@@ -874,6 +879,7 @@ mod tests {
             steam: None,
             covers: false,
             cover_style: None,
+            installed_only: false,
             source: None,
             tab_host: None,
         }

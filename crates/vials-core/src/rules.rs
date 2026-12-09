@@ -342,6 +342,7 @@ mod tests {
             steam: None,
             covers: false,
             cover_style: None,
+            installed_only: false,
             source: None,
             tab_host: None,
         }

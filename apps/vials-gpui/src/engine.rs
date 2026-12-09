@@ -43,6 +43,7 @@ impl Engine {
         })?;
         let engine = Arc::new(Self { layer, config: Mutex::new(config), path: path.to_path_buf(), monitors, watch: Mutex::new(None), places_changed: Default::default(), wallpaper_color: Mutex::new(None), history: Mutex::new(vials_core::history::History::new(30)) });
         engine.hide_vial_items();
+        engine.forget_deleted_games();
         // The shortcuts of the Steam vials follow the account: bought, removed and re-sorted games show up.
         let weak = Arc::downgrade(&engine);
         std::thread::spawn(move || loop {
@@ -441,6 +442,22 @@ impl Engine {
         changed
     }
 
+    /// Steam games dropped from Steam's library are shortcuts in a folder of ours, which the desktop watcher does not
+    /// see: once one is deleted (Delete in its menu), it leaves its vial. Returns whether any did.
+    pub fn forget_deleted_games(&self) -> bool {
+        let dropped = vials_core::steam::dropped_folder();
+        self.apply_with(false, |cfg| {
+            // Gone for good: no need to remember it as taken out, as `assign` would.
+            let gone = |id: &String| Path::new(id).starts_with(&dropped) && !Path::new(id).exists();
+            let before = (cfg.assigned_ids().len(), cfg.declined.len());
+            for vial in &mut cfg.vials {
+                vial.items.retain(|id| !gone(id));
+            }
+            cfg.declined.retain(|id| !gone(id));
+            (cfg.assigned_ids().len(), cfg.declined.len()) != before
+        })
+    }
+
     /// Writes the shortcuts of every Steam vial's collection (what is shown follows Steam).
     pub fn sync_steam(&self) {
         let Some(root) = vials_core::steam::root() else { return };
@@ -733,6 +750,7 @@ mod tests {
             steam: None,
             covers: false,
             cover_style: None,
+            installed_only: false,
             source: None,
             tab_host: None,
         });
@@ -812,6 +830,7 @@ mod tests {
             steam: None,
             covers: false,
             cover_style: None,
+            installed_only: false,
             source: None,
             tab_host: None,
         });

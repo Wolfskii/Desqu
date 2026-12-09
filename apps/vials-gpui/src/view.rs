@@ -143,6 +143,8 @@ pub struct VialView {
     icons_requested: HashSet<String>,
     /// Games are drawn as box art; what each item turned out to be (a Steam game and its cover, or not).
     covers: bool,
+    /// Steam games that are not installed are left out.
+    installed_only: bool,
     /// How covers are drawn here (this vial's choice, else the setting), and the box pictures made so far
     /// (`None`: it could not be made), with the covers whose box is being made.
     cover_style: vials_core::model::CoverStyle,
@@ -434,6 +436,7 @@ impl VialView {
             icons_requested: HashSet::new(),
             // Box art is read now, not only after a change: a vial that was a Steam vial when Vials last ran still is.
             covers: live.as_ref().and_then(|l| l.engine.vials().into_iter().find(|v| v.id == l.vial_id)).is_some_and(|v| v.covers),
+            installed_only: live.as_ref().and_then(|l| l.engine.vials().into_iter().find(|v| v.id == l.vial_id)).is_some_and(|v| v.installed_only),
             cover_style: live.as_ref().map(|l| {
                 let config = l.engine.config();
                 config.vials.iter().find(|v| v.id == l.vial_id).and_then(|v| v.cover_style).unwrap_or(config.cover_style)
@@ -653,6 +656,10 @@ impl VialView {
             (Some(found), false) => found.iter().map(|id| Item::of(id)).collect(),
             (None, false) => self.all_items.iter().filter(|i| query.matches(&i.name, &i.id, i.is_dir)).cloned().collect(),
         };
+        if self.covers && self.installed_only {
+            let items = std::mem::take(&mut self.items);
+            self.items = items.into_iter().filter(|i| self.game_of(&i.id).is_none_or(|(app, _, _)| self.is_installed(app))).collect();
+        }
     }
 
     /// The text of the search changed: show what fits, and in a portal look in the folders below too.
@@ -729,6 +736,11 @@ impl VialView {
             if self.covers != vial.covers {
                 self.covers = vial.covers;
                 self.cover_cache.borrow_mut().clear();
+            }
+            if self.installed_only != vial.installed_only {
+                self.installed_only = vial.installed_only;
+                self.selected.clear();
+                self.refilter();
             }
             let config = live.engine.config();
             self.cover_style = vial.cover_style.unwrap_or(config.cover_style);
@@ -1067,12 +1079,27 @@ impl VialView {
     fn item_menu(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(live) = &self.live else { return };
         let Some(item) = self.items.get(index) else { return };
+        // A dropped Steam game whose shortcut was deleted elsewhere: it leaves the vial now.
+        if item.missing && live.engine.forget_deleted_games() {
+            self.announce(cx);
+            return;
+        }
         if item.missing || (self.portal.is_none() && !live.engine.is_assigned(&item.id)) {
             return;
         }
         let id = item.id.clone();
-        cx.spawn(async move |_, _| {
+        let live = live.clone();
+        cx.spawn(async move |this, cx| {
             let _ = vials_platform::show_item_menu(&id);
+            // Delete in that menu: a dropped Steam game (not on the desktop, so not watched) leaves the vial. The
+            // shell may finish deleting a moment later.
+            for wait in [0u64, 400, 1500] {
+                cx.background_executor().timer(std::time::Duration::from_millis(wait)).await;
+                if live.engine.forget_deleted_games() {
+                    let _ = this.update(cx, |view, cx| view.announce(cx));
+                    break;
+                }
+            }
         })
         .detach();
     }
@@ -1402,6 +1429,17 @@ impl VialView {
             entries.push(MenuEntry::new("Show another Steam collection...", move |cx| {
                 let _ = weak.update(cx, |view, cx| view.open_steam_menu(None, cx));
             }));
+        }
+        if vial.steam.is_some() || vial.covers {
+            let live = live.clone();
+            let on = !vial.installed_only;
+            entries.push(
+                MenuEntry::new("Only installed games", move |cx| {
+                    live.engine.set_look(&live.vial_id, |v| v.installed_only = on);
+                    bump(&live.revision, cx);
+                })
+                .checked(vial.installed_only),
+            );
         }
         {
             let live = live.clone();

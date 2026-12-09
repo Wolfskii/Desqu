@@ -41,7 +41,7 @@ pub fn find_root() -> Option<PathBuf> {
             }
         }
     }
-    ["ProgramFiles(x86)", "ProgramFiles"].iter().filter_map(|v| std::env::var_os(v)).map(|p| PathBuf::from(p).join("Steam")).find(|p| p.join("steamapps").is_dir())
+    ["ProgramFiles(x86)", "ProgramFiles"].iter().filter_map(std::env::var_os).map(|p| PathBuf::from(p).join("Steam")).find(|p| p.join("steamapps").is_dir())
 }
 
 /// The account Steam was last used with (its number as the `userdata` folders have it).
@@ -99,7 +99,7 @@ pub fn parse_collections(json: &str) -> Vec<Collection> {
         }
         out.push(Collection { key: short.to_string(), name, apps });
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|c| c.name.to_lowercase());
     out
 }
 
@@ -269,7 +269,7 @@ pub fn games_of(root: &Path, key: &str) -> Vec<(u32, String)> {
             Some((id, name))
         })
         .collect();
-    games.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+    games.sort_by_key(|g| g.1.to_lowercase());
     games.dedup_by_key(|g| g.0);
     games
 }

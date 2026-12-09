@@ -28,7 +28,7 @@ and they come back exactly where they were.
 - **Steam vials.** *New Steam vial here...* shows your installed Steam games, or one of your Steam collections
   (Favorites, tags, your own), as box art. Double-click starts a game; games you do not have installed carry
   a small download mark. It reads what Steam keeps on this PC (library, collections, cached covers) and changes nothing of
-  Steam's. Any other vial can show Steam game shortcuts as box art too (*Look... > Steam games as box art*).
+  Steam's. Any other vial can show Steam game shortcuts as box art too (*Look... > Steam games as box art*). Right-click such a vial for *Only installed games*.
 - **Works alone or inside Desqu.** The standalone app and [Desqu](../desqu-gpui/README.md) share the
   same settings; only one of them runs at a time.
 

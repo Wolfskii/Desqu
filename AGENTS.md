@@ -34,3 +34,5 @@ GPUI view → engine (owns the state) → core (pure logic, unit-tested) and pla
   macOS or Linux support in docs or UI.
 - Conventional commit messages (`feat:`, `fix:`, `docs:`, `refactor:`, `build:`, `chore:`). Agents may
   commit but never push; the owner pushes.
+- A commit message handed to the owner goes alone in a fenced code block (one line between the
+  backtick lines), never as inline code or a quote, so it can be copied with one click.

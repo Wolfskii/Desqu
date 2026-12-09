@@ -9,7 +9,8 @@ being released as the release notes and as the in-app update description.
   (the cover Steam has cached for each game). Double-click starts the game; games you do not have installed carry
   a small download mark. The vial follows Steam: new games and changed collections appear by themselves. Dynamic collections
   (filters Steam works out itself) are not offered.
-- Drag a game out of Steam's library onto a vial: it becomes a shortcut that starts the game, and the vial shows box art.
+- Drag a game out of Steam's library onto a vial: it becomes a shortcut that starts the game, and the vial shows box art. Delete in its right-click menu takes it out of the vial again.
+- "Only installed games" (right-click a Steam vial, or any vial showing box art) leaves out the games that are not installed.
 - Any vial can show Steam game shortcuts as box art: Look... > Steam games as box art, then drag the games' shortcuts in.
 - Game covers are drawn as tilted boxes with a spine (or flat: Settings > Game covers, or per vial in Look...).
   Under the pointer a cover lifts a little, and a box turns toward you. A selected game stays up, with a glow
