@@ -1,10 +1,10 @@
 {
-  "version": "0.10.0",
-  "notes": "- Steam vials: \"New Steam vial here...\" shows your installed games or any of your Steam collections as box art\r\n  (the cover Steam has cached for each game). Double-click starts the game; games you do not have installed carry\r\n  a small download mark. The vial follows Steam: new games and changed collections appear by themselves. Dynamic collections\r\n  (filters Steam works out itself) are not offered.\r\n- Drag a game out of Steam's library onto a vial: it becomes a shortcut that starts the game, and the vial shows box art. Delete in its right-click menu takes it out of the vial again.\r\n- \"Only installed games\" (right-click a Steam vial, or any vial showing box art) leaves out the games that are not installed.\r\n- Any vial can show Steam game shortcuts as box art: Look... > Steam games as box art, then drag the games' shortcuts in.\r\n- Game covers are drawn as tilted boxes with a spine (or flat: Settings > Game covers, or per vial in Look...).\r\n  Under the pointer a cover lifts a little, and a box turns toward you. A selected game stays up, with a glow\r\n  in the accent colour, instead of a box around it.\r\n- Vials with more items than fit can be scrolled.\r\n- Fixed: empty window frames could appear on the desktop after a monitor was unplugged or went to sleep.\r\n- Fixed: hidden vials no longer stay on screen after a monitor was unplugged or went to sleep.",
-  "pub_date": "2026-12-29T13:32:18Z",
+  "version": "0.11.0",
+  "notes": "- The program, folder and Start menu entry are now simply called Vials (no more \"GPUI\"). Updating replaces the old\r\n  install and keeps your settings and startup choice.",
+  "pub_date": "2026-12-29T17:21:23Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/Wolfskii/Desqu/releases/download/v0.10.0/Vials-GPUI_0.10.0_x64-setup.exe"
+      "url": "https://github.com/Wolfskii/Desqu/releases/download/v0.11.0/Vials_0.11.0_x64-setup.exe"
     }
   }
 }

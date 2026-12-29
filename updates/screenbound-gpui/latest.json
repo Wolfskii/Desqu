@@ -1,10 +1,10 @@
 {
-  "version": "0.10.0",
-  "notes": "- Fixed: empty window frames could appear on the desktop after a monitor was unplugged or went to sleep.",
-  "pub_date": "2026-12-29T13:29:59Z",
+  "version": "0.11.0",
+  "notes": "- The program, folder and Start menu entry are now simply called Screenbound (no more \"GPUI\"). Updating replaces the old\r\n  install and keeps your settings and startup choice.",
+  "pub_date": "2026-12-29T17:18:23Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/Wolfskii/Desqu/releases/download/v0.10.0/Screenbound-GPUI_0.10.0_x64-setup.exe"
+      "url": "https://github.com/Wolfskii/Desqu/releases/download/v0.11.0/Screenbound_0.11.0_x64-setup.exe"
     }
   }
 }

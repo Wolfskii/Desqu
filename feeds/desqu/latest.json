@@ -1,0 +1,10 @@
+{
+  "version": "0.11.0",
+  "notes": "- The programs, folders and Start menu entry are now simply called Desqu, Vials, Workspaces and Screenbound (no more\r\n  \"GPUI\"). Updating replaces the old install and keeps your settings and startup choice.",
+  "pub_date": "2026-12-29T17:45:59Z",
+  "platforms": {
+    "windows-x86_64": {
+      "url": "https://github.com/Wolfskii/Desqu/releases/download/v0.11.0/Desqu_0.11.0_x64-setup.exe"
+    }
+  }
+}

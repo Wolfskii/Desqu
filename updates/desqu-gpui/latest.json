@@ -1,10 +1,10 @@
 {
-  "version": "0.10.0",
-  "notes": "- Vials: Steam vials with your games as box art, and vials that scroll.\r\n- Fixed: empty window frames could appear on the desktop after a monitor was unplugged or went to sleep.",
-  "pub_date": "2026-12-29T13:52:13Z",
+  "version": "0.11.0",
+  "notes": "- The programs, folders and Start menu entry are now simply called Desqu, Vials, Workspaces and Screenbound (no more\r\n  \"GPUI\"). Updating replaces the old install and keeps your settings and startup choice.",
+  "pub_date": "2026-12-29T17:45:59Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/Wolfskii/Desqu/releases/download/v0.10.0/Desqu-GPUI_0.10.0_x64-setup.exe"
+      "url": "https://github.com/Wolfskii/Desqu/releases/download/v0.11.0/Desqu_0.11.0_x64-setup.exe"
     }
   }
 }
