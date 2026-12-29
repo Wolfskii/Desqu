@@ -1,6 +1,6 @@
 [package]
 name = "desqu"
-version = "0.10.0"
+version = "0.11.0"
 description = "Desqu: one tray icon and one window for Vials, Workspaces and Screenbound"
 edition = "2021"
 publish = false

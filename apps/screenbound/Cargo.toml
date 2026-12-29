@@ -1,6 +1,6 @@
 [package]
 name = "screenbound"
-version = "0.10.0"
+version = "0.11.0"
 description = "Screenbound, a Desqu app"
 edition = "2021"
 publish = false

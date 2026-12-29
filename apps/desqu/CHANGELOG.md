@@ -5,6 +5,8 @@ being released as the release notes and as the in-app update description.
 
 ## Unreleased
 
+## 0.11.0
+
 - The programs, folders and Start menu entry are now simply called Desqu, Vials, Workspaces and Screenbound (no more
   "GPUI"). Updating replaces the old install and keeps your settings and startup choice.
 

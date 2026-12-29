@@ -5,6 +5,8 @@ version being released as the release notes and as the in-app update description
 
 ## Unreleased
 
+## 0.11.0
+
 - The program, folder and Start menu entry are now simply called Workspaces (no more "GPUI"). Updating replaces the old
   install and keeps your settings and startup choice.
 
