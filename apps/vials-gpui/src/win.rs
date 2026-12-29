@@ -262,6 +262,12 @@ pub fn set_visible(hwnd: HWND, visible: bool) {
     }
 }
 
+/// Whether the window is shown (it may still be covered by others).
+pub fn is_visible(hwnd: HWND) -> bool {
+    // SAFETY: a plain query about our own window.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd) }.as_bool()
+}
+
 /// Where the pointer is, in physical screen pixels.
 pub fn cursor_position() -> Option<(i32, i32)> {
     vials_platform::cursor_position()

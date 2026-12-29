@@ -12,7 +12,7 @@ mod imp {
     use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
     use windows::Win32::System::Registry::{RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowLongPtrW, SendMessageTimeoutW, SetWindowPos, GWL_EXSTYLE, HWND_BROADCAST, HWND_NOTOPMOST, HWND_TOPMOST, SMTO_ABORTIFHUNG,
+        GetForegroundWindow, GetWindowLongPtrW, SendMessageTimeoutW, SetParent, SetWindowPos, GWL_EXSTYLE, HWND_BROADCAST, HWND_MESSAGE, HWND_NOTOPMOST, HWND_TOPMOST, SMTO_ABORTIFHUNG,
         SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_SETTINGCHANGE, WS_EX_TOPMOST,
     };
 
@@ -46,6 +46,14 @@ mod imp {
         unsafe {
             let _ = SetWindowPos(hwnd(window), Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
         }
+    }
+
+    /// Makes one of this program's windows message-only: it lives on, but can never appear on screen. Hiding
+    /// is not enough for a GPUI window: when its monitor goes away (unplugged, or a screen that sleeps) GPUI
+    /// shows the window without asking whether it was hidden.
+    pub fn make_message_only(window: isize) -> Result<(), String> {
+        // SAFETY: a call on a window of this program; a stale handle just fails.
+        unsafe { SetParent(hwnd(window), Some(HWND_MESSAGE)) }.map(drop).map_err(|e| e.to_string())
     }
 
     /// Colours the border of a window (Windows 11), `rgb` as `0xRRGGBB`, or gives it its own colour back with `None`.
@@ -233,6 +241,23 @@ mod tests {
         assert_eq!(percent_from_raw(50, 10, 90), 50);
         assert_eq!(percent_from_raw(5, 10, 90), 0);
         assert_eq!(percent_from_raw(3, 3, 3), 0, "an empty range");
+    }
+
+    /// What GPUI does to a hidden window when its monitor goes away must not bring this one on screen.
+    #[cfg(windows)]
+    #[test]
+    fn a_message_only_window_stays_off_the_screen_when_it_is_shown() {
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, IsWindow, IsWindowVisible, ShowWindow, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP};
+        // SAFETY: a window made and destroyed here; it is off the screen even if the call under test does nothing.
+        unsafe {
+            let window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("STATIC"), w!(""), WS_POPUP, -32000, -32000, 1, 1, None, None, None, None).unwrap();
+            make_message_only(window.0 as isize).unwrap();
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+            assert!(IsWindow(Some(window)).as_bool(), "the window lives on");
+            assert!(!IsWindowVisible(window).as_bool(), "and is not on the screen");
+            DestroyWindow(window).unwrap();
+        }
     }
 
     /// Asks the real monitors (changes nothing): run by hand with `--ignored`.

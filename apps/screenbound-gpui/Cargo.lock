@@ -4704,6 +4704,7 @@ version = "0.9.1"
 dependencies = [
  "desqu-native-shell",
  "gpui",
+ "raw-window-handle",
  "screenbound-module",
  "serde_json",
  "winresource",

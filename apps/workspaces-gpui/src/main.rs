@@ -191,6 +191,7 @@ fn main() {
 /// window at all (or only one that comes and goes, like the desktop-name note), so a hidden window
 /// keeps it running until it is told to quit.
 fn keep_alive(cx: &mut App) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     struct Keeper;
     impl gpui::Render for Keeper {
         fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
@@ -208,7 +209,16 @@ fn keep_alive(cx: &mut App) {
         window_bounds: Some(gpui::WindowBounds::Windowed(far)),
         ..Default::default()
     };
-    if let Err(e) = cx.open_window(options, |_, cx| gpui::AppContext::new(cx, |_| Keeper)) {
+    let opened = cx.open_window(options, |window, cx| {
+        // Hidden alone does not last: GPUI shows it when a monitor goes away, as an empty frame on the desktop.
+        if let Ok(RawWindowHandle::Win32(h)) = HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+            if let Err(e) = desqu_native_shell::windowtools::make_message_only(h.hwnd.get()) {
+                eprintln!("the keep-alive window may show up: {e}");
+            }
+        }
+        gpui::AppContext::new(cx, |_| Keeper)
+    });
+    if let Err(e) = opened {
         eprintln!("no keep-alive window: {e}");
     }
 }

@@ -482,6 +482,19 @@ fn main() {
                         });
                     }
                 }
+                // GPUI shows a window whose monitor went away (unplugged, or a screen that sleeps), also one
+                // that was hidden on purpose: hide those again.
+                if tick.is_multiple_of(2) && (quick_hidden.get() || !desk_hidden.is_empty()) {
+                    let hidden: Vec<AnyWindowHandle> =
+                        windows.borrow().iter().filter(|(id, _)| quick_hidden.get() || desk_hidden.contains(*id)).map(|(_, h)| *h).collect();
+                    for handle in hidden {
+                        let _ = handle.update(cx, |_, window, _| {
+                            if let Some(hwnd) = win::hwnd(window).filter(|h| win::is_visible(*h)) {
+                                win::set_visible(hwnd, false);
+                            }
+                        });
+                    }
+                }
                 tick = tick.wrapping_add(1);
                 while let Ok(event) = event_rx.try_recv() {
                     match event {
@@ -667,6 +680,7 @@ fn main() {
 /// window at all (or only one that comes and goes, like the desktop-name note), so a hidden window
 /// keeps it running until it is told to quit.
 fn keep_alive(cx: &mut App) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     struct Keeper;
     impl gpui::Render for Keeper {
         fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
@@ -684,7 +698,16 @@ fn keep_alive(cx: &mut App) {
         window_bounds: Some(gpui::WindowBounds::Windowed(far)),
         ..Default::default()
     };
-    if let Err(e) = cx.open_window(options, |_, cx| gpui::AppContext::new(cx, |_| Keeper)) {
+    let opened = cx.open_window(options, |window, cx| {
+        // Hidden alone does not last: GPUI shows it when a monitor goes away, as an empty frame on the desktop.
+        if let Ok(RawWindowHandle::Win32(h)) = HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+            if let Err(e) = desqu_native_shell::windowtools::make_message_only(h.hwnd.get()) {
+                eprintln!("the keep-alive window may show up: {e}");
+            }
+        }
+        gpui::AppContext::new(cx, |_| Keeper)
+    });
+    if let Err(e) = opened {
         eprintln!("no keep-alive window: {e}");
     }
 }
