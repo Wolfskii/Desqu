@@ -11,7 +11,7 @@ window* to a user-defined zone of the monitor. Not browser PiP, not an overlay, 
 ## Architecture (keep these boundaries)
 
 ```
-GPUI app (apps/screenbound-gpui)       config, visualization, diagnostics — no window logic
+App (apps/screenbound)            config, visualization, diagnostics — no window logic
   │ runtime.rs: EngineHandle::call (channel → single engine thread)
 Engine (module/src/engine/)            state machine: detect, apply, restore, journal
   │ PlatformWindowManager trait

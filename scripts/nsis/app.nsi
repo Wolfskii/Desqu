@@ -1,5 +1,5 @@
-; Per-user installer for a Desqu GPUI app. No administrator rights needed.
-;   makensis /DAPP=Vials /DKEY=VialsGpui /DEXEFILE=vials-gpui.exe /DEXTRA_ARGS=--live /DVERSION=0.4.0
+; Per-user installer for a Desqu app. No administrator rights needed.
+;   makensis /DAPP=Vials /DKEY=VialsApp /DEXEFILE=vials.exe /DEXTRA_ARGS=--live /DVERSION=0.4.0
 ;            /DEXE=<path to the exe> /DOUT=<setup exe> app.nsi       (scripts/package-app.ps1 does this)
 ; Silent install:   <setup>.exe /S            (optionally  /D=C:\some\folder  as the last argument)
 ; Silent uninstall: "<install folder>\uninstall.exe" /S
@@ -22,10 +22,24 @@
   !error "pass /DEXE=<path to the exe to pack>"
 !endif
 !ifndef OUT
-  !define OUT "${APP}-GPUI-setup.exe"
+  !define OUT "${APP}-setup.exe"
 !endif
 !ifndef EXTRA_ARGS
   !define EXTRA_ARGS ""
+!endif
+
+; Up to version 0.10 the programs, the folder and the entries had other names: an install that old is replaced.
+!define OLD_KEY "${APP}Gpui"
+!define OLD_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLD_KEY}"
+!searchreplace OLD_EXEFILE "${EXEFILE}" ".exe" "-gpui.exe"
+!ifdef EXEFILE2
+  !searchreplace OLD_EXEFILE2 "${EXEFILE2}" ".exe" "-gpui.exe"
+!endif
+!ifdef EXEFILE3
+  !searchreplace OLD_EXEFILE3 "${EXEFILE3}" ".exe" "-gpui.exe"
+!endif
+!ifdef EXEFILE4
+  !searchreplace OLD_EXEFILE4 "${EXEFILE4}" ".exe" "-gpui.exe"
 !endif
 
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${KEY}"
@@ -34,7 +48,7 @@ Name "${APP} ${VERSION}"
 OutFile "${OUT}"
 Unicode true
 RequestExecutionLevel user
-InstallDir "$LOCALAPPDATA\Programs\${APP} GPUI"
+InstallDir "$LOCALAPPDATA\Programs\${APP}"
 InstallDirRegKey HKCU "Software\${KEY}" "InstallDir"
 SetCompressor /SOLID lzma
 ShowInstDetails nevershow
@@ -71,7 +85,65 @@ UninstPage instfiles
   done_${id}:
 !macroend
 
+; Deletes a program that may need a moment to end (it puts the desktop back first): tries for ten seconds.
+!macro DeleteOldProgram id file
+  StrCpy $1 0
+  again_${id}:
+  ClearErrors
+  Delete "$0\${file}"
+  IfErrors 0 gone_${id}
+  Sleep 500
+  IntOp $1 $1 + 1
+  IntCmp $1 20 0 again_${id} 0
+  Delete /REBOOTOK "$0\${file}"
+  gone_${id}:
+!macroend
+
+; Quits and removes an install of version 0.10 or older. The settings and the startup entry stay.
+!macro ReplaceOldInstall
+  ReadRegStr $0 HKCU "Software\${OLD_KEY}" "InstallDir"
+  StrCmp $0 "" old_done
+  IfFileExists "$0\${OLD_EXEFILE}" 0 old_entries
+    nsExec::Exec '"$0\${OLD_EXEFILE}" ${EXTRA_ARGS} --action=quit'
+    Pop $1
+    Sleep 1500
+  !insertmacro DeleteOldProgram p1 "${OLD_EXEFILE}"
+  !ifdef OLD_EXEFILE2
+    !insertmacro DeleteOldProgram p2 "${OLD_EXEFILE2}"
+  !endif
+  !ifdef OLD_EXEFILE3
+    !insertmacro DeleteOldProgram p3 "${OLD_EXEFILE3}"
+  !endif
+  !ifdef OLD_EXEFILE4
+    !insertmacro DeleteOldProgram p4 "${OLD_EXEFILE4}"
+  !endif
+  ; Same folder as this install: the rest is replaced below.
+  StrCmp $0 $INSTDIR old_entries
+  ; The browser's host may be in use by a browser: it goes at the next restart then.
+  Delete /REBOOTOK "$0\desqu-browser-host.exe"
+  Delete /REBOOTOK "$0\desqu-browser-host.exe.old"
+  Delete "$0\uninstall.exe"
+  ; Only when nothing else is in it.
+  RMDir /REBOOTOK "$0"
+  old_entries:
+  Delete "$SMPROGRAMS\${APP} (GPUI).lnk"
+  DeleteRegKey HKCU "Software\${OLD_KEY}"
+  DeleteRegKey HKCU "${OLD_UNINSTALL_KEY}"
+  old_done:
+!macroend
+
+Function .onInit
+  ; An old install in a folder the user chose: this one goes there too, unless told otherwise.
+  StrCmp $INSTDIR "$LOCALAPPDATA\Programs\${APP}" 0 init_done
+  ReadRegStr $0 HKCU "Software\${OLD_KEY}" "InstallDir"
+  StrCmp $0 "" init_done
+  StrCmp $0 "$LOCALAPPDATA\Programs\${APP} GPUI" init_done
+  StrCpy $INSTDIR $0
+  init_done:
+FunctionEnd
+
 Section "Install"
+  !insertmacro ReplaceOldInstall
   SetOutPath "$INSTDIR"
   !insertmacro QuitRunningCopy
   !insertmacro MoveAwayLocked host "desqu-browser-host.exe"
@@ -90,12 +162,14 @@ Section "Install"
     File "${EXE5}"
   !endif
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  ; The startup entry of version 0.10 or older, if there is one, becomes this version's.
+  nsExec::Exec '"$INSTDIR\${EXEFILE}" --adopt-startup'
+  Pop $1
 
-  ; Its own shortcut name, so installing or removing this never touches the Tauri build's shortcut.
-  CreateShortcut "$SMPROGRAMS\${APP} (GPUI).lnk" "$INSTDIR\${EXEFILE}" "${EXTRA_ARGS}" "$INSTDIR\${EXEFILE}" 0
+  CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXEFILE}" "${EXTRA_ARGS}" "$INSTDIR\${EXEFILE}" 0
 
   WriteRegStr HKCU "Software\${KEY}" "InstallDir" "$INSTDIR"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP} (GPUI)"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Desqu contributors"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\${EXEFILE}"
@@ -128,7 +202,7 @@ Section "Uninstall"
   !endif
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
-  Delete "$SMPROGRAMS\${APP} (GPUI).lnk"
+  Delete "$SMPROGRAMS\${APP}.lnk"
   ; What the app itself may have added: its start-with-Windows entry and, for Vials, the desktop's right-click entry.
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${KEY}"
   !ifdef DESKTOP_MENU_KEY

@@ -5,13 +5,13 @@ Desqu is a set of desktop utilities for Windows: **Vials**, **Workspaces** and *
 windows; there is no WebView.
 
 ```
-apps/desqu-gpui          the shell: one tray icon, one window (Home, a page per app, Tools, Settings)
-apps/vials-gpui          Vials (desktop containers)
-apps/workspaces-gpui     Workspaces (desktop icons per virtual desktop)
-apps/screenbound-gpui    Screenbound (fullscreen windows kept in a zone)
-apps/screenbound/module  Screenbound's engine (core → engine → platform), used by the app and by Desqu
+apps/desqu                     the shell: one tray icon, one window (Home, a page per app, Tools, Settings)
+apps/vials                     Vials (desktop containers)
+apps/workspaces                Workspaces (desktop icons per virtual desktop)
+apps/screenbound               Screenbound (fullscreen windows kept in a zone)
+apps/screenbound/module        Screenbound's engine (core → engine → platform), used by the app and by Desqu
 apps/screenbound/browser-host  native messaging host for the browser add-on
-apps/browser-extension   the browser add-on (WXT + Svelte)
+apps/browser-extension         the browser add-on (WXT + Svelte)
 crates/vials-core, workspaces-core          pure logic (settings, rules, layout), unit-tested
 crates/vials-platform, workspaces-platform  native Windows pieces for each
 crates/desqu-desktop     the desktop icon layer: items, hiding, icons; shared between processes
@@ -43,7 +43,7 @@ start puts it back. Details: [desktop-research.md](desktop-research.md).
 
 ## Updates
 
-Each app checks a small JSON feed (`https://wolfskii.github.io/Desqu/updates/<app>-gpui/latest.json`) and,
+Each app checks a small JSON feed (`https://wolfskii.github.io/Desqu/feeds/<app>/latest.json`) and,
 when a newer version is out, links to its installer. Nothing installs by itself. See [releasing.md](releasing.md).
 
 ## Platforms
@@ -75,3 +75,10 @@ Screenbound engine (bridge/ accepts, engine/browser*.rs handles)
   state is journaled before it moves, so a crash gives it back on the next start.
 
 Status and plan: [apps/browser-extension/PLAN.md](../apps/browser-extension/PLAN.md).
+
+## Known risks
+
+- The UI framework (GPUI) is pre-1.0 and made for the Zed editor: expect API changes on an upgrade, and pin the
+  version. It has no text input, no accessibility and no shader hook (Vials' liquid glass is computed on the CPU).
+- Icons of `.url` shortcuts only load in a single-threaded COM apartment, so they are fetched on a thread of
+  their own.

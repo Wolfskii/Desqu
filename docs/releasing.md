@@ -8,13 +8,13 @@ all of them, and updates each app's feed so installed apps say a new version is 
 
 **GitHub Pages for the feeds.** The feeds live on the `gh-pages` branch. Enable Pages once if it is not on:
 Settings → Pages → *Deploy from a branch* → `gh-pages` / `(root)`. Feeds are then at
-`https://wolfskii.github.io/Desqu/updates/<app>-gpui/latest.json`.
+`https://wolfskii.github.io/Desqu/feeds/<app>/latest.json`.
 
 No signing key is needed: the apps never install an update themselves, they only link to the installer.
 
 ## Versions
 
-The four apps share one version (`apps/<app>-gpui/Cargo.toml`; `apps/desqu-gpui` is the source of truth).
+The four apps share one version (`apps/<app>/Cargo.toml`; `apps/desqu` is the source of truth).
 The browser add-on has its own version in `apps/browser-extension/package.json`, because the add-on stores
 see it.
 
@@ -43,12 +43,13 @@ The workflow then:
    browser host) and its feed (`scripts/write-update-feed.ps1`),
 3. builds the add-on's store zips,
 4. creates the GitHub release with every installer, the zips and one `SHA256SUMS.txt`,
-5. publishes the feeds to `gh-pages` under `updates/<app>-gpui/`, leaving everything else there untouched.
+5. publishes the feeds to `gh-pages` under `feeds/<app>/`, and once more under `updates/<app>-gpui/`, where
+   versions 0.9 and 0.10 look (without it they would never hear of a newer version), leaving everything else there untouched.
 
 ## Building locally
 
 ```powershell
-task package APP=desqu        # apps/desqu-gpui/dist/Desqu-GPUI_<version>_x64-setup.exe
+task package APP=desqu        # apps/desqu/dist/Desqu_<version>_x64-setup.exe
 pwsh scripts/write-update-feed.ps1 -App desqu -Tag v0.10.0   # optional: dist/feed/latest.json
 ```
 
@@ -61,12 +62,17 @@ silently with `/S`.
   tray menu with a *Download* link to its installer. Running the installer over an install keeps the
   settings; it quits the running copy first, so desktop items and windows are put back.
 
+## Coming from 0.9 or 0.10
+
+Those versions were installed as "<App> (GPUI)", in `%LOCALAPPDATA%\Programs\<App> GPUI`, with programs named
+`<app>-gpui.exe`. The installer closes and removes such an install, keeps its settings, and hands its startup
+entry to the new program (`--adopt-startup`). Desqu renames its own settings file and logs at the first start.
+
 ## The Tauri builds (0.3.x and older)
 
-Versions up to 0.3.0 were Tauri apps with their own signed updater, reading `updates/<app>/latest.json`
-(without `-gpui`). Those feeds are no longer written, so those installs stay at 0.3.0 until the user
-installs a GPUI build. Both can be installed side by side (the GPUI builds install as "<App> (GPUI)").
-They share the settings folders, so only run one of the two at a time.
+Versions up to 0.3.0 were Tauri apps with their own signed updater, reading `updates/<app>/latest.json` (so
+nothing may be published there: it expects signed updates). Those installs stay at 0.3.0 until the user installs
+a newer version by hand. Uninstall the old one first: both use the same Start menu name and settings folders.
 
 ## Code signing and SmartScreen
 

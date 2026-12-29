@@ -92,7 +92,7 @@ mod tests {
     #[test]
     #[ignore = "uses the network"]
     fn the_network_path_works() {
-        let out = check("0.0.1", "https://wolfskii.github.io/Desqu/updates/vials/latest.json");
+        let out = check("0.0.1", "https://wolfskii.github.io/Desqu/feeds/vials/latest.json");
         eprintln!("{out:?}");
         assert!(matches!(out, Ok(Outcome::Available(_)) | Err(_)), "it answers either way");
         if let Err(e) = &out {

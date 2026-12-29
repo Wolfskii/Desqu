@@ -1,6 +1,6 @@
-# Writes the update manifest the GPUI apps read ("Check now"): apps/<app>-gpui/dist/feed/latest.json.
-# The GPUI apps only point at the download (they never install anything), so no signature is needed.
-# The Release workflow publishes it at https://wolfskii.github.io/Desqu/updates/<app>-gpui/latest.json and
+# Writes the update manifest the apps read ("Check now"): apps/<app>/dist/feed/latest.json.
+# The apps only point at the download (they never install anything), so no signature is needed.
+# The Release workflow publishes it at https://wolfskii.github.io/Desqu/feeds/<app>/latest.json and
 # attaches the installer from `package-app.ps1` to the release named by -Tag.
 #   pwsh scripts/write-update-feed.ps1 -App vials -Tag v0.10.0 -Notes "First release"
 param(
@@ -11,10 +11,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
-$dir = Join-Path $root "apps/$App-gpui"
+$dir = Join-Path $root "apps/$App"
 $display = (Get-Culture).TextInfo.ToTitleCase($App)
 $version = (Select-String -Path (Join-Path $dir 'Cargo.toml') -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
-$setup = Join-Path $dir "dist/$display-GPUI_${version}_x64-setup.exe"
+$setup = Join-Path $dir "dist/${display}_${version}_x64-setup.exe"
 if (-not (Test-Path $setup)) { throw "No installer at ${setup}: run scripts/package-app.ps1 -App $App first." }
 
 $feed = [ordered]@{

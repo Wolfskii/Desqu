@@ -9,7 +9,7 @@ use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
 use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
@@ -63,8 +63,18 @@ impl Drop for SingleInstance {
     }
 }
 
+/// Whether a copy of version 0.10 or older runs (it goes by another name).
+fn old_copy_runs(id: &Identity) -> bool {
+    let name = HSTRING::from(crate::mutex_name(&id.old_key()));
+    // SAFETY: only asks whether the named mutex exists; the handle is closed at once.
+    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, PCWSTR(name.as_ptr())).map(|h| drop(CloseHandle(h))).is_ok() }
+}
+
 /// `Some` for the first copy; `None` when another one is already running.
 pub fn single_instance(id: &Identity) -> Option<SingleInstance> {
+    if old_copy_runs(id) {
+        return None;
+    }
     let name = HSTRING::from(id.mutex_name());
     // SAFETY: a named mutex owned for the life of the process.
     unsafe {
@@ -79,12 +89,16 @@ pub fn single_instance(id: &Identity) -> Option<SingleInstance> {
 
 /// Hands an action to the running copy. Returns whether it was delivered.
 pub fn forward_action(id: &Identity, action: &str) -> bool {
-    let class = HSTRING::from(id.window_class());
+    forward_to(id.key, action) || forward_to(&id.old_key(), action)
+}
+
+fn forward_to(key: &str, action: &str) -> bool {
+    let class = HSTRING::from(crate::window_class(key));
     // SAFETY: the data outlives the synchronous SendMessage.
     unsafe {
         let Ok(target) = FindWindowW(PCWSTR(class.as_ptr()), None) else { return false };
         let bytes = action.as_bytes();
-        let data = COPYDATASTRUCT { dwData: id.data_tag(), cbData: bytes.len() as u32, lpData: bytes.as_ptr() as *mut _ };
+        let data = COPYDATASTRUCT { dwData: crate::data_tag(key), cbData: bytes.len() as u32, lpData: bytes.as_ptr() as *mut _ };
         SendMessageW(target, WM_COPYDATA, Some(WPARAM(0)), Some(LPARAM(&data as *const _ as isize))).0 != 0
     }
 }
@@ -257,4 +271,22 @@ fn start_with(id: &Identity, labels: &[&str], events: Sender<Event>, show_icon: 
         .map_err(|e| e.to_string())?;
     let hwnd = ready_rx.recv().map_err(|e| e.to_string())??;
     Ok(Tray { hwnd })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Version 0.10 and older go by another name: two copies must still never run at once.
+    #[test]
+    fn a_running_copy_of_an_older_version_counts() {
+        let id = Identity { name: "DesquTrayTest", key: "DesquTrayTestApp" };
+        let name = HSTRING::from("Local\\DesquTrayTestGpui-single-instance");
+        // SAFETY: a throw-away mutex, closed below.
+        let old = unsafe { CreateMutexW(None, true, PCWSTR(name.as_ptr())) }.unwrap();
+        assert!(single_instance(&id).is_none(), "the old copy is running");
+        // SAFETY: closes the handle made above.
+        unsafe { CloseHandle(old) }.unwrap();
+        assert!(single_instance(&id).is_some(), "and now nothing is");
+    }
 }

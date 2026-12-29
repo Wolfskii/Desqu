@@ -1,0 +1,30 @@
+[package]
+name = "screenbound"
+version = "0.10.0"
+description = "Screenbound, a Desqu app"
+edition = "2021"
+publish = false
+
+# Standalone workspace: the UI framework's dependency tree stays out of the shared crates' workspace at the root.
+# The engine and the browser host in this folder belong to the workspace at the root.
+[workspace]
+exclude = ["module", "browser-host"]
+
+[build-dependencies]
+winresource = "0.1"
+
+[dependencies]
+gpui = "0.2.2"
+raw-window-handle = "0.6"
+desqu-native-shell = { path = "../../crates/desqu-native-shell" }
+serde_json = "1"
+screenbound-module = { path = "module" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[dev-dependencies]
+gpui = { version = "0.2.2", features = ["test-support"] }

@@ -70,10 +70,10 @@ happened. We apply the zone as fast as we can; on most setups the flash is very 
 
 ## Install
 
-Download `Screenbound-GPUI_<version>_x64-setup.exe` from a release and run it. It installs for your user only
-(no administrator rights) into `%LOCALAPPDATA%\Programs\Screenbound GPUI`; uninstall it from Windows' app list.
+Download `Screenbound_<version>_x64-setup.exe` from a release and run it. It installs for your user only
+(no administrator rights) into `%LOCALAPPDATA%\Programs\Screenbound`; uninstall it from Windows' app list.
 Windows SmartScreen may warn on first run because the installer is not code-signed
-(*More info → Run anyway*). It is also part of [Desqu](../desqu-gpui/README.md).
+(*More info → Run anyway*). It is also part of [Desqu](../desqu/README.md).
 
 Windows 10/11. Settings live in
 `%APPDATA%\io.github.wolfskii.screenbound` and survive reinstalls unless you check **Delete app data** when
@@ -82,13 +82,13 @@ uninstalling.
 ## Build from source
 
 Prerequisites: Rust (stable, MSVC), [Task](https://taskfile.dev), and [NSIS](https://nsis.sourceforge.io) for
-the installer. The app is `apps/screenbound-gpui`; the engine it runs is the library in `module/`. From the
+the installer. The app is `apps/screenbound`; the engine it runs is the library in `module/`. From the
 repository root (see [README](../../README.md)):
 
 ```powershell
 task screenbound                 # run locally
 task ci                          # tests and clippy for every app
-task package APP=screenbound     # installer into apps/screenbound-gpui/dist/
+task package APP=screenbound     # installer into apps/screenbound/dist/
 ```
 
 ## Upgrading from ScreenBound 0.1.0

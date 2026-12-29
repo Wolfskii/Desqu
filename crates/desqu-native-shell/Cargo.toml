@@ -1,7 +1,7 @@
 [package]
 name = "desqu-native-shell"
 version = "0.1.0"
-description = "What every Desqu GPUI app shares with Windows: one running copy, a tray icon with a menu, start with Windows, update check. No UI framework."
+description = "What every Desqu app shares with Windows: one running copy, a tray icon with a menu, start with Windows, update check. No UI framework."
 authors = ["Desqu contributors"]
 edition = "2021"
 rust-version = "1.80"

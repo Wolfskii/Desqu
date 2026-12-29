@@ -53,7 +53,7 @@ same suite, the Liquid glass look, rules that combine conditions, and no subscri
 
 Sizes: **S** = a day or less, **M** = a few days, **L** = a week or more. Each item lists where it goes
 and how it is checked. Every item keeps the rules learned so far: no code inside Explorer, no
-cross-process calls into Explorer from inside a drag or drop, and a test (unit or headless GPUI)
+cross-process calls into Explorer from inside a drag or drop, and a test (unit or headless UI)
 for any logic.
 
 ### Phase 1: quick wins (all S–M)
@@ -70,13 +70,13 @@ for any logic.
    `AppsUseLightTheme`. Check: unit test for the choice; by hand by flipping the Windows setting.
 5. **Per-vial look** (M). Colour (a few presets and a custom one), opacity, icon size (small, medium,
    large: 24, 32, 48 px) and title alignment, from the vial menu ("Look..."). Fields on `Vial`, all
-   optional so old configs load. Check: config round-trip tests; headless GPUI test that icon size
+   optional so old configs load. Check: config round-trip tests; headless UI test that icon size
    changes the item width.
 6. **More rule conditions** (M). Modified or created older/newer than N days, size bigger/smaller
    than, and "came from folder" (Downloads, Screenshots). Plus "Run rules on existing items now".
    Lives in vials-core `ItemMatcher` (pure, tested); the file facts come from vials-platform.
 7. **Keyboard in vials** (M). Arrow keys move the selection, Enter opens, F2 renames, Shift+F10 or
-   the menu key opens the item menu, Home/End. Headless GPUI tests like the box-select ones.
+   the menu key opens the item menu, Home/End. Headless UI tests like the box-select ones.
 
 ### Phase 2: the big Fences features (M–L)
 
@@ -88,7 +88,7 @@ for any logic.
    with a network share and OneDrive.
 9. **Search and filter** (M). Typing in a focused vial (or a search icon in its title) filters its
    items by name; portals also search subfolders (off the UI thread, cancellable). Filter by kind
-   (images, documents, shortcuts). Check: tests for the filter logic; headless GPUI test for the box.
+   (images, documents, shortcuts). Check: tests for the filter logic; headless UI test for the box.
 10. **Peek** (M). A hotkey brings all vials above open windows until Esc or a click outside. Win+Space
     is Windows' keyboard-layout switch, so the default is **Win+Shift+Space**, configurable, with
     Win+Space as an option. `RegisterHotKey`, then topmost and back. Check: by hand.
@@ -110,7 +110,7 @@ for any logic.
     Windows 10. Needs a check that Mica works on the borderless vial windows at all.
 15. **Languages** (L). Move every user-facing string of the four apps into one table per language and
     pick the Windows display language. Start with Swedish and Polish, then German, French, Spanish.
-16. **ARM64 builds** (M). Add `aarch64-pc-windows-msvc` to packaging and CI; the GPUI apps have no
+16. **ARM64 builds** (M). Add `aarch64-pc-windows-msvc` to packaging and CI; the apps have no
     x64-only code that we know of, but the desktop layer must be tried on an ARM device.
 17. **Accessibility** (L). Screen-reader names for vials and items. GPUI 0.2 has little accessibility
     support, so this starts with finding out what is possible.
@@ -121,7 +121,7 @@ for any logic.
 - Desktop pages: Workspaces already gives each virtual desktop its own icons.
 - Subscriptions and licensing.
 
-### Still open from the GPUI rewrite (do alongside Phase 1)
+### Still open from the rewrite (do alongside Phase 1)
 
 - Signed installers and update feeds are not published.
 - Dragging several desktop items into a vial shows one bare icon.

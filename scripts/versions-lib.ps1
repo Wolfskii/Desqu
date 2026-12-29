@@ -1,17 +1,17 @@
 # Shared helpers for bump-version.ps1 and check-versions.ps1.
-# One version covers the Desqu apps (Desqu, Screenbound, Vials, Workspaces: apps/<app>-gpui/Cargo.toml);
-# apps/desqu-gpui/Cargo.toml is the source of truth and the others must match it. The browser extension
+# One version covers the Desqu apps (Desqu, Screenbound, Vials, Workspaces: apps/<app>/Cargo.toml);
+# apps/desqu/Cargo.toml is the source of truth and the others must match it. The browser extension
 # has a version of its own (the add-on stores see it), set by hand in apps/browser-extension/package.json.
 
 $script:RepoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
 
 function Get-VersionFiles {
     param([Parameter(Mandatory)][string]$App)
-    $appDir = Join-Path $script:RepoRoot "apps/$App-gpui"
+    $appDir = Join-Path $script:RepoRoot "apps/$App"
     if (-not (Test-Path $appDir)) { throw "Unknown app '$App': $appDir does not exist" }
 
     $files = @(
-        @{ Path = "apps/$App-gpui/Cargo.toml"; Kind = 'cargo' }
+        @{ Path = "apps/$App/Cargo.toml"; Kind = 'cargo' }
     )
     foreach ($f in $files) {
         $full = Join-Path $script:RepoRoot $f.Path
@@ -56,11 +56,11 @@ function Test-SemVer {
     $Version -match '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$'
 }
 
-# Every app (Desqu, Screenbound, Vials, Workspaces), by the name before `-gpui` in apps/.
+# Every app (Desqu, Screenbound, Vials, Workspaces): the folders in apps/ with a Cargo.toml.
 function Get-Products {
-    Get-ChildItem (Join-Path $script:RepoRoot 'apps') -Directory -Filter '*-gpui' |
+    Get-ChildItem (Join-Path $script:RepoRoot 'apps') -Directory |
         Where-Object { Test-Path (Join-Path $_.FullName 'Cargo.toml') } |
-        ForEach-Object { $_.Name -replace '-gpui$', '' }
+        ForEach-Object { $_.Name }
 }
 
 # The browser extension has one version file.
@@ -75,17 +75,17 @@ function Get-ExtensionVersionFiles {
 # notes get one line so the release has something to show. Apps without a CHANGELOG are skipped.
 function Set-ChangelogRelease {
     param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Version)
-    $path = Join-Path $script:RepoRoot "apps/$App-gpui/CHANGELOG.md"
+    $path = Join-Path $script:RepoRoot "apps/$App/CHANGELOG.md"
     if (-not (Test-Path $path)) { return }
     $text = [System.IO.File]::ReadAllText($path)
     if ([regex]::IsMatch($text, "(?m)^## $([regex]::Escape($Version))[ 	]*
 ?$")) {
-        throw "apps/$App-gpui/CHANGELOG.md already has a section for $Version"
+        throw "apps/$App/CHANGELOG.md already has a section for $Version"
     }
     $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
     $heading = [regex]::Match($text, '(?m)^## Unreleased[ 	]*
 ?$')
-    if (-not $heading.Success) { throw "No '## Unreleased' heading in apps/$App-gpui/CHANGELOG.md" }
+    if (-not $heading.Success) { throw "No '## Unreleased' heading in apps/$App/CHANGELOG.md" }
     $bodyStart = $heading.Index + $heading.Length
     $next = [regex]::Match($text.Substring($bodyStart), '(?m)^## ')
     $bodyEnd = if ($next.Success) { $bodyStart + $next.Index } else { $text.Length }
@@ -95,7 +95,7 @@ function Set-ChangelogRelease {
     $section = "## Unreleased$eol$eol## $Version$eol$eol$body$eol$eol"
     $new = $text.Substring(0, $heading.Index) + $section + $text.Substring($bodyEnd)
     [System.IO.File]::WriteAllText($path, $new, (New-Object System.Text.UTF8Encoding($false)))
-    Write-Host ("apps/{0}-gpui/CHANGELOG.md: notes moved under {1}" -f $App, $Version)
+    Write-Host ("apps/{0}/CHANGELOG.md: notes moved under {1}" -f $App, $Version)
 }
 
 # The root package-lock.json records each workspace package's version. npm ci fails when those disagree

@@ -66,10 +66,10 @@ jobs:
         with:
           workspaces: |
             .
-            apps/vials-gpui
-            apps/workspaces-gpui
-            apps/screenbound-gpui
-            apps/desqu-gpui
+            apps/vials
+            apps/workspaces
+            apps/screenbound
+            apps/desqu
 
       - name: Make sure NSIS is there
         shell: pwsh
@@ -89,21 +89,21 @@ jobs:
         env:
           VERSION: ${{ needs.check.outputs.version }}
         run: |
-          $log = 'apps/${{ matrix.app }}-gpui/CHANGELOG.md'
+          $log = 'apps/${{ matrix.app }}/CHANGELOG.md'
           $notes = ''
           if (Test-Path $log) {
             $m = [regex]::Match((Get-Content -Raw $log), "(?ms)^## $([regex]::Escape($env:VERSION))[ \t]*\r?\n(.*?)(?=^## |\z)")
             if ($m.Success) { $notes = $m.Groups[1].Value.Trim() }
           }
           if (-not $notes) { $notes = "Version $env:VERSION." }
-          New-Item -ItemType Directory -Force 'apps/${{ matrix.app }}-gpui/dist' | Out-Null
-          [System.IO.File]::WriteAllText("$PWD/apps/${{ matrix.app }}-gpui/dist/RELEASE_NOTES.md", $notes, (New-Object System.Text.UTF8Encoding($false)))
+          New-Item -ItemType Directory -Force 'apps/${{ matrix.app }}/dist' | Out-Null
+          [System.IO.File]::WriteAllText("$PWD/apps/${{ matrix.app }}/dist/RELEASE_NOTES.md", $notes, (New-Object System.Text.UTF8Encoding($false)))
           ./scripts/write-update-feed.ps1 -App '${{ matrix.app }}' -Tag '${{ needs.check.outputs.tag }}' -Notes $notes
 
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.app }}
-          path: apps/${{ matrix.app }}-gpui/dist
+          path: apps/${{ matrix.app }}/dist
           if-no-files-found: error
 
   browser:
@@ -188,15 +188,18 @@ jobs:
       - name: Stage the update feeds
         shell: pwsh
         run: |
-          $stage = Join-Path $PWD 'feeds'
+          $stage = Join-Path $PWD 'pages'
           foreach ($dir in Get-ChildItem artifacts -Directory | Where-Object { $_.Name -ne 'dist-browser' }) {
             $app = $dir.Name -replace '^dist-', ''
             $feed = Join-Path $dir.FullName 'feed/latest.json'
             if (-not (Test-Path $feed)) { throw "No update feed for $app" }
-            # Where the apps look: updates/<app>-gpui/latest.json.
-            $target = Join-Path $stage "updates/$app-gpui"
-            New-Item -ItemType Directory -Force -Path $target | Out-Null
-            Copy-Item -Force $feed (Join-Path $target 'latest.json')
+            # Where the apps look: feeds/<app>/latest.json. Versions 0.9 and 0.10 look in
+            # updates/<app>-gpui/ instead: without that copy they would never hear of a newer version.
+            foreach ($place in "feeds/$app", "updates/$app-gpui") {
+              $target = Join-Path $stage $place
+              New-Item -ItemType Directory -Force -Path $target | Out-Null
+              Copy-Item -Force $feed (Join-Path $target 'latest.json')
+            }
           }
 
       # The feeds go out only after every product built and the release exists.
@@ -205,5 +208,5 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_branch: gh-pages
-          publish_dir: feeds
+          publish_dir: pages
           keep_files: true

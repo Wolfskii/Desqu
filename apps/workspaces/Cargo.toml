@@ -1,0 +1,28 @@
+[package]
+name = "workspaces"
+version = "0.10.0"
+description = "Workspaces, a Desqu app"
+edition = "2021"
+publish = false
+
+# Standalone workspace: the UI framework's dependency tree stays out of the shared crates' workspace at the root.
+[workspace]
+
+[build-dependencies]
+winresource = "0.1"
+
+[dependencies]
+gpui = "0.2.2"
+raw-window-handle = "0.6"
+desqu-desktop = { path = "../../crates/desqu-desktop" }
+desqu-native-shell = { path = "../../crates/desqu-native-shell" }
+vials-core = { path = "../../crates/vials-core" }
+vials-platform = { path = "../../crates/vials-platform" }
+workspaces-core = { path = "../../crates/workspaces-core" }
+workspaces-platform = { path = "../../crates/workspaces-platform" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

@@ -28,10 +28,10 @@ jobs:
         with:
           workspaces: |
             .
-            apps/vials-gpui
-            apps/workspaces-gpui
-            apps/screenbound-gpui
-            apps/desqu-gpui
+            apps/vials
+            apps/workspaces
+            apps/screenbound
+            apps/desqu
 
       - uses: arduino/setup-task@v2
         with:
@@ -41,13 +41,13 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      # The browser extension's checks, the shared crates, and every GPUI app (each is its own cargo workspace).
+      # The browser extension's checks, the shared crates, and every app (each is its own cargo workspace).
       - name: Type check, unit tests and clippy (every app)
         run: task ci
 
       # No Authenticode certificate is available (see docs/releasing.md): CI never signs anything.
 
-  # The GPUI apps must still build for Windows on ARM (the code has nothing that is x64 only; this keeps it so).
+  # The apps must still build for Windows on ARM (the code has nothing that is x64 only; this keeps it so).
   arm64:
     runs-on: windows-latest
     steps:
@@ -60,15 +60,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            apps/vials-gpui
-            apps/workspaces-gpui
-            apps/screenbound-gpui
-            apps/desqu-gpui
+            apps/vials
+            apps/workspaces
+            apps/screenbound
+            apps/desqu
 
-      - name: Check the GPUI apps for ARM64
+      - name: Check the apps for ARM64
         shell: pwsh
         run: |
-          foreach ($app in 'vials-gpui', 'workspaces-gpui', 'screenbound-gpui', 'desqu-gpui') {
+          foreach ($app in 'vials', 'workspaces', 'screenbound', 'desqu') {
             Write-Host "::group::cargo check $app (arm64)"
             cargo check --release --target aarch64-pc-windows-msvc --manifest-path apps/$app/Cargo.toml
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

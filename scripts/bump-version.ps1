@@ -1,4 +1,4 @@
-# Sets one version on every app: Desqu, Screenbound, Vials, Workspaces (apps/<app>-gpui). They move together.
+# Sets one version on every app: Desqu, Screenbound, Vials, Workspaces (apps/<app>). They move together.
 # The browser extension keeps its own version: pass -Extension to set it to the same one.
 #   pwsh scripts/bump-version.ps1 -Version 0.10.0 [-Extension]
 # An app with a CHANGELOG gets its "## Unreleased" notes moved under the new version.
@@ -32,7 +32,7 @@ if ($Extension) {
 
 # Each app is its own cargo workspace, and its Cargo.lock records its own version: update only that.
 foreach ($app in Get-Products) {
-    Push-Location (Join-Path $script:RepoRoot "apps/$app-gpui")
+    Push-Location (Join-Path $script:RepoRoot "apps/$app")
     try { cargo update --workspace 2>&1 | Out-Host } finally { Pop-Location }
 }
 

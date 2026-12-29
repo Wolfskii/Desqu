@@ -1,5 +1,5 @@
 # Fails when any app's version differs from the shared version, or when a release tag does not match it.
-# The shared version is the one in apps/desqu-gpui/Cargo.toml. A browser-v<version> tag is checked against
+# The shared version is the one in apps/desqu/Cargo.toml. A browser-v<version> tag is checked against
 # the browser extension's own version instead.
 #   pwsh scripts/check-versions.ps1
 #   pwsh scripts/check-versions.ps1 -Tag v0.9.0
