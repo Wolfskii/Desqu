@@ -5,6 +5,10 @@ version being released as the release notes and as the in-app update description
 
 ## Unreleased
 
+## 0.10.0
+
+- Fixed: empty window frames could appear on the desktop after a monitor was unplugged or went to sleep.
+
 ## 0.9.1
 
 - Version aligned with the rest of the Desqu family.

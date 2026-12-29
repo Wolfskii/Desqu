@@ -5,6 +5,8 @@ being released as the release notes and as the in-app update description.
 
 ## Unreleased
 
+## 0.10.0
+
 - Steam vials: "New Steam vial here..." shows your installed games or any of your Steam collections as box art
   (the cover Steam has cached for each game). Double-click starts the game; games you do not have installed carry
   a small download mark. The vial follows Steam: new games and changed collections appear by themselves. Dynamic collections
@@ -15,6 +17,9 @@ being released as the release notes and as the in-app update description.
 - Game covers are drawn as tilted boxes with a spine (or flat: Settings > Game covers, or per vial in Look...).
   Under the pointer a cover lifts a little, and a box turns toward you. A selected game stays up, with a glow
   in the accent colour, instead of a box around it.
+- Vials with more items than fit can be scrolled.
+- Fixed: empty window frames could appear on the desktop after a monitor was unplugged or went to sleep.
+- Fixed: hidden vials no longer stay on screen after a monitor was unplugged or went to sleep.
 
 ## 0.9.1
 

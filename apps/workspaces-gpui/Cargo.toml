@@ -1,6 +1,6 @@
 [package]
 name = "workspaces-gpui"
-version = "0.9.1"
+version = "0.10.0"
 description = "Workspaces, a Desqu app (GPUI)"
 edition = "2021"
 publish = false
